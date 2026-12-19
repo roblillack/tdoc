@@ -391,6 +391,19 @@ cargo build --release --bin tdoc
 cargo build --release --no-default-features
 ```
 
+### Using Nix
+
+```bash
+# Run tdoc straight from GitHub
+nix run github:roblillack/tdoc -- notes.md
+
+# Build the package (result/bin/tdoc)
+nix build
+
+# Enter a development shell with cargo, clippy, rustfmt, and rust-analyzer
+nix develop
+```
+
 ## License
 
 MIT
