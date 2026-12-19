@@ -882,10 +882,7 @@ impl PagerState {
     }
 
     fn clear_hover(&mut self) -> bool {
-        if self.hovered_link.take().is_some() {
-            return true;
-        }
-        false
+        self.hovered_link.take().is_some()
     }
 
     fn next_match(&mut self) {

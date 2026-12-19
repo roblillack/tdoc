@@ -21,24 +21,30 @@ path = "src/lib.rs"
 [[bin]]
 name = "tdoc"
 path = "src/bin/tdoc/main.rs"
+required-features = ["cli", "markdown"]
 
 [features]
-default = ["remote"]
+default = ["remote", "cli", "markdown"]
 remote = ["dep:reqwest", "dep:rustls", "dep:rustls-native-certs", "dep:webpki-roots", "dep:native-tls"]
+# The terminal side: the pager, and what the `tdoc` program needs besides.
+# Leave it out to use tdoc as a document library only.
+cli = ["dep:clap", "dep:crossterm", "dep:atty", "dep:url"]
+# The Markdown parser and writer, with YAML front matter.
+markdown = ["dep:pulldown-cmark", "dep:serde_yaml"]
 
 [dependencies]
-clap = { version = "4.4", features = ["derive"] }
+clap = { version = "4.4", features = ["derive"], optional = true }
 regex = "1.10"
 thiserror = "1.0"
 reqwest = { version = "0.11", default-features = false, features = ["blocking"], optional = true }
-url = "2.4"
-crossterm = "0.27"
-atty = "0.2"
-pulldown-cmark = "0.13"
+url = { version = "2.4", optional = true }
+crossterm = { version = "0.27", optional = true }
+atty = { version = "0.2", optional = true }
+pulldown-cmark = { version = "0.13", optional = true }
 html-escape = "0.2"
 indexmap = { version = "2.7", features = ["serde"] }
 serde = { version = "1.0", features = ["derive"] }
-serde_yaml = "0.9"
+serde_yaml = { version = "0.9", optional = true }
 once_cell = "1.19"
 unicode-width = "0.1"
 
@@ -61,3 +67,27 @@ webpki-roots = { version = "0.26", optional = true }
 [dev-dependencies]
 assert_matches = "1.5"
 insta = "1.40"
+
+[[test]]
+name = "definition_lists"
+required-features = ["markdown"]
+
+[[test]]
+name = "html_import"
+required-features = ["markdown"]
+
+[[test]]
+name = "integration_tests"
+required-features = ["markdown"]
+
+[[test]]
+name = "markdown_import"
+required-features = ["markdown"]
+
+[[test]]
+name = "markdown_roundtrips"
+required-features = ["markdown"]
+
+[[test]]
+name = "snapshot_tests"
+required-features = ["markdown"]

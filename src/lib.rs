@@ -27,6 +27,24 @@
 //! some source text via one of the format modules, manipulate or inspect the
 //! tree, and finally render it with [`ftml::Writer`], [`html::Writer`], or
 //! [`formatter::Formatter`].
+//!
+//! # Features
+//!
+//! - `markdown` (default): the `markdown` module, and YAML front matter
+//!   (`metadata::extract`, `metadata::serialize`). Pulls in
+//!   `pulldown-cmark` and `serde_yaml`.
+//! - `cli` (default): the terminal pager, and what the `tdoc` program needs
+//!   besides it (`clap`, `crossterm`, `atty`, `url`). The program needs this
+//!   and `markdown`.
+//! - `remote` (default): fetching documents over HTTP(S) and Gemini in the
+//!   `tdoc` program.
+//!
+//! A library user that only builds, parses and writes documents can turn the
+//! defaults off and pick `markdown` if it needs it:
+//!
+//! ```toml
+//! tdoc = { version = "0.12", default-features = false, features = ["markdown"] }
+//! ```
 
 mod macros;
 
@@ -36,14 +54,17 @@ pub mod ftml;
 pub mod gemini;
 pub mod html;
 pub mod inline;
+#[cfg(feature = "markdown")]
 pub mod markdown;
 pub mod metadata;
+#[cfg(feature = "cli")]
 pub mod pager;
 pub mod paragraph;
 pub mod test_helpers;
 
 pub use document::Document;
 pub use inline::{InlineStyle, Span};
+#[cfg(feature = "cli")]
 pub use pager::*;
 pub use paragraph::{ChecklistItem, DefinitionItem, Paragraph, ParagraphType, TableCell, TableRow};
 
