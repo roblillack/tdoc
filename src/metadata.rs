@@ -112,6 +112,7 @@ impl From<f64> for Value {
 /// round-tripping documents without reordering metadata fields.
 pub type Metadata = IndexMap<String, Value>;
 
+#[cfg(feature = "markdown")]
 /// Extracts YAML metadata (frontmatter) from the beginning of a string.
 ///
 /// Metadata must start with `---` on the first line and end with `---`
@@ -173,6 +174,7 @@ pub fn extract(input: &str) -> crate::Result<(Option<Metadata>, &str)> {
     }
 }
 
+#[cfg(feature = "markdown")]
 /// Finds the position of the closing `---` delimiter.
 fn find_closing_delimiter(s: &str) -> crate::Result<Option<usize>> {
     let mut pos = 0;
@@ -185,6 +187,7 @@ fn find_closing_delimiter(s: &str) -> crate::Result<Option<usize>> {
     Ok(None)
 }
 
+#[cfg(feature = "markdown")]
 /// Parses YAML content into a Metadata map.
 fn parse_yaml(yaml: &str) -> crate::Result<Metadata> {
     if yaml.trim().is_empty() {
@@ -208,6 +211,7 @@ fn parse_yaml(yaml: &str) -> crate::Result<Metadata> {
     }
 }
 
+#[cfg(feature = "markdown")]
 /// Converts a serde_yaml::Value to our Value type.
 fn yaml_to_value(v: serde_yaml::Value) -> Value {
     match v {
@@ -239,6 +243,7 @@ fn yaml_to_value(v: serde_yaml::Value) -> Value {
     }
 }
 
+#[cfg(feature = "markdown")]
 /// Serializes metadata to YAML format with delimiters.
 ///
 /// # Examples
@@ -265,6 +270,7 @@ pub fn serialize(metadata: &Metadata) -> crate::Result<String> {
     Ok(format!("---\n{}---\n", yaml_str))
 }
 
+#[cfg(feature = "markdown")]
 /// Converts our Metadata to a serde_yaml::Value for serialization.
 fn value_to_yaml_mapping(metadata: &Metadata) -> serde_yaml::Value {
     let mut map = serde_yaml::Mapping::new();
@@ -277,6 +283,7 @@ fn value_to_yaml_mapping(metadata: &Metadata) -> serde_yaml::Value {
     serde_yaml::Value::Mapping(map)
 }
 
+#[cfg(feature = "markdown")]
 /// Converts our Value type to serde_yaml::Value.
 fn value_to_yaml(v: Value) -> serde_yaml::Value {
     match v {
@@ -298,7 +305,7 @@ fn value_to_yaml(v: Value) -> serde_yaml::Value {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "markdown"))]
 mod tests {
     use super::*;
 
