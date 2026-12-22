@@ -2,6 +2,7 @@
 #![cfg(all(feature = "markdown", feature = "asciidoc"))]
 
 use std::io::Cursor;
+use tdoc::formatter::{Formatter, FormattingStyle};
 use tdoc::{asciidoc, ftml, gemini, html, markdown};
 use tdoc::{AlertKind, Document, Paragraph, ParagraphType, Span};
 
@@ -320,16 +321,6 @@ fn other_formats_show_the_title() {
     let mut output = Vec::new();
     gemini::write(&mut output, &document).expect("write Gemini");
     assert_eq!(String::from_utf8(output).unwrap(), "> Tip\n> a\n");
-
-    let mut output = Vec::new();
-    tdoc::formatter::Formatter::new_ascii(&mut output)
-        .write_document(&document)
-        .expect("format");
-    let output = String::from_utf8(output).unwrap();
-    assert!(
-        output.contains("| Tip\n| \n| a") || output.contains("| Tip\n|\n| a"),
-        "{output}"
-    );
 }
 
 #[test]
@@ -377,4 +368,65 @@ fn captions_replace_the_titles_of_alerts() {
     let output = String::from_utf8(output).unwrap();
     assert!(output.contains(":note-caption: Remarque\n"), "{output}");
     assert!(output.contains("[NOTE]\n"), "{output}");
+}
+
+fn format(source: &str, mut style: FormattingStyle, width: usize) -> String {
+    style.wrap_width = width;
+    let mut output = Vec::new();
+    Formatter::new(&mut output, style)
+        .write_document(&parse(source))
+        .unwrap();
+    String::from_utf8(output).unwrap()
+}
+
+const NESTED: &str =
+    "a\n\n> [!TIP]\n> Some *text* to be wrapped\n>\n> > [!CAUTION]\n> > [b](c)\n>\n> d\n
+1. e\n\n   > [!NOTE]\n   > f\n";
+
+#[test]
+fn plain_text_alerts_have_a_line_on_each_side() {
+    let output = format(NESTED, FormattingStyle::ascii(), 24);
+    let expected = "\
+a
+
+| Tip                  |
+|                      |
+| Some text to be      |
+| wrapped              |
+|                      |
+| | Caution          | |
+| |                  | |
+| | b\u{b9}               | |
+|                      |
+| d                    |
+
+ 1. e
+
+    | Note             |
+    |                  |
+    | f                |
+";
+    // Blank lines in lists are indented.
+    let lines: Vec<_> = output.lines().map(str::trim_end).collect();
+    assert!(lines.join("\n").starts_with(expected), "{output}");
+    assert!(output.trim_end().ends_with("c"), "{output}");
+}
+
+#[test]
+fn terminal_alerts_have_a_colored_bar() {
+    let output = format(NESTED, FormattingStyle::ansi(), 24);
+    let bar = |color: i32| format!("\x1b[{color}m▌\x1b[39m ");
+    let (note, tip, caution) = (bar(34), bar(32), bar(31));
+    for line in [
+        format!("{tip}\x1b[1mTip\x1b[22m"),
+        tip.clone(),
+        format!("{tip}Some \x1b[3mtext\x1b[23m to be"),
+        format!("{tip}wrapped"),
+        format!("{tip}{caution}\x1b[1mCaution\x1b[22m"),
+        format!("{tip}d"),
+        format!("    {note}f"),
+    ] {
+        assert!(output.lines().any(|l| l == line), "{line:?} in {output:?}");
+    }
+    assert!(!output.contains('|'), "{output}");
 }

@@ -2,7 +2,8 @@
 
 use crate::metadata::Metadata;
 use crate::{
-    ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, ParagraphType, Span, TableRow,
+    AlertKind, ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, ParagraphType,
+    Span, TableRow,
 };
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -169,6 +170,9 @@ pub struct FormattingStyle {
     pub link_footnotes: bool,
     /// Glyphs used to draw table borders.
     pub table_borders: TableBorders,
+    /// What to put on the left of alerts, in the order of [`AlertKind::ALL`]. Without it,
+    /// alerts have a `|` on each side.
+    pub alert_prefixes: Option<[String; 5]>,
 }
 
 impl Default for FormattingStyle {
@@ -184,6 +188,7 @@ impl Default for FormattingStyle {
             link_index_format: LinkIndexFormat::default(),
             link_footnotes: true,
             table_borders: TableBorders::ascii(),
+            alert_prefixes: None,
         }
     }
 }
@@ -220,6 +225,8 @@ impl FormattingStyle {
             link_index_format: LinkIndexFormat::default(),
             link_footnotes: true,
             table_borders: TableBorders::unicode(),
+            // Blue, green, magenta, yellow, and red.
+            alert_prefixes: Some([34, 32, 35, 33, 31].map(|c| format!("\x1b[{c}m▌\x1b[39m "))),
         }
     }
 }
@@ -463,6 +470,9 @@ impl<W: Write> Formatter<W> {
             ParagraphType::CodeBlock => {
                 self.write_code_block_paragraph(paragraph.content(), prefix, continuation_prefix)?;
             }
+            ParagraphType::Quote if paragraph.alert().is_some() => {
+                self.write_alert(paragraph, prefix, continuation_prefix)?;
+            }
             ParagraphType::Quote => {
                 let quote_continuation =
                     format!("{}{}", continuation_prefix, self.style.quote_prefix);
@@ -472,8 +482,7 @@ impl<W: Write> Formatter<W> {
                     .zip(continuation_prefix.chars())
                     .take_while(|(a, b)| a == b)
                     .count();
-                let children = paragraph.children_with_alert_title(self.metadata.as_ref());
-                let children = children.as_ref();
+                let children = paragraph.children();
                 let list_context = prefix != continuation_prefix
                     && shared_prefix_len > 0
                     && !children.is_empty()
@@ -591,6 +600,65 @@ impl<W: Write> Formatter<W> {
                     continuation_prefix,
                     blank_line_prefix,
                 )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Renders an alert, which has a colored bar on its left, or else a line on each side.
+    fn write_alert(
+        &mut self,
+        paragraph: &Paragraph,
+        prefix: &str,
+        continuation_prefix: &str,
+    ) -> std::io::Result<()> {
+        let prefix_width = self
+            .visible_width(prefix)
+            .max(self.visible_width(continuation_prefix));
+        let width = self.style.wrap_width.saturating_sub(prefix_width);
+        let alert_prefix = self.style.alert_prefixes.as_ref().map(|prefixes| {
+            let index = AlertKind::ALL
+                .iter()
+                .position(|kind| Some(kind) == paragraph.alert());
+            prefixes[index.unwrap_or(0)].clone()
+        });
+        let borders_width = self.visible_width(alert_prefix.as_deref().unwrap_or("|  |"));
+        let width = width.saturating_sub(borders_width).max(1);
+
+        // The lines have to be complete before anything can be put on their right.
+        let mut style = self.style.clone();
+        style.wrap_width = width;
+        let mut inner = Formatter {
+            style,
+            writer: Vec::new(),
+            pending_links: std::mem::take(&mut self.pending_links),
+            link_indices: std::mem::take(&mut self.link_indices),
+            next_link_index: self.next_link_index,
+            next_hyperlink_id: self.next_hyperlink_id,
+            metadata: self.metadata.take(),
+        };
+        let children = paragraph.children_with_alert_title(inner.metadata.as_ref());
+        let children = children.into_owned();
+        let result = inner.write_paragraphs(&children, "", "", "");
+        self.pending_links = inner.pending_links;
+        self.link_indices = inner.link_indices;
+        self.next_link_index = inner.next_link_index;
+        self.next_hyperlink_id = inner.next_hyperlink_id;
+        self.metadata = inner.metadata;
+        result?;
+
+        let text = String::from_utf8_lossy(&inner.writer);
+        for (idx, line) in text.trim_matches('\n').split('\n').enumerate() {
+            let prefix = if idx == 0 {
+                prefix
+            } else {
+                continuation_prefix
+            };
+            if let Some(alert_prefix) = &alert_prefix {
+                writeln!(self.writer, "{prefix}{alert_prefix}{line}")?;
+            } else {
+                let space = " ".repeat(width.saturating_sub(self.visible_width(line)));
+                writeln!(self.writer, "{prefix}| {line}{space} |")?;
             }
         }
         Ok(())
