@@ -496,7 +496,7 @@ impl<W: Write> Formatter<W> {
                     let base_prefix = continuation_prefix;
                     // The first line may contain the marker of an outer list item.
                     let first_prefix = if idx == 0 { prefix } else { base_prefix };
-                    let bullet_prefix = Self::list_item_prefix(
+                    let bullet_prefix = Self::bullet_item_prefix(
                         first_prefix,
                         &self.style.unordered_list_item_prefix,
                         entry,
@@ -533,8 +533,7 @@ impl<W: Write> Formatter<W> {
                         base_prefix
                     };
 
-                    let bullet_prefix =
-                        Self::list_item_prefix(numbering_prefix, &format!("{:2}. ", i + 1), entry);
+                    let bullet_prefix = format!("{}{:2}. ", numbering_prefix, i + 1);
                     let bullet_continuation = {
                         let desired_width = bullet_prefix.chars().count();
                         let current_width = base_prefix.chars().count();
@@ -577,9 +576,9 @@ impl<W: Write> Formatter<W> {
         Ok(())
     }
 
-    /// Returns the prefix of the first line of a list item. An item that starts
-    /// with a bullet list or a checklist does not show a marker of its own.
-    fn list_item_prefix(prefix: &str, marker: &str, entry: &[Paragraph]) -> String {
+    /// Returns the prefix of the first line of a bullet list item. An item that
+    /// starts with a bullet list or a checklist does not show a marker of its own.
+    fn bullet_item_prefix(prefix: &str, marker: &str, entry: &[Paragraph]) -> String {
         match entry.first().map(|p| p.paragraph_type()) {
             Some(ParagraphType::UnorderedList | ParagraphType::Checklist) => {
                 format!("{}{}", prefix, " ".repeat(marker.chars().count()))
@@ -3406,6 +3405,27 @@ mod tests {
                 .unwrap();
             assert_eq!(String::from_utf8(output).unwrap().trim_end(), expected);
         }
+    }
+
+    #[test]
+    fn test_numbered_items_starting_with_lists_show_number() {
+        let bullets = ul_(vec![li_(vec![p__("a")]), li_(vec![p__("b")])]);
+        let checklist = Paragraph::new_checklist().with_checklist_items(vec![
+            ChecklistItem::new(true).with_content(vec![span("c")]),
+            ChecklistItem::new(false).with_content(vec![span("d")]),
+        ]);
+
+        let mut output = Vec::new();
+        Formatter::new_ascii(&mut output)
+            .write_document(&doc(vec![ol_(vec![
+                li_(vec![bullets]),
+                li_(vec![checklist]),
+            ])]))
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap().trim_end(),
+            " 1.  • a\n    \n     • b\n\n 2. [✓] c\n    [ ] d"
+        );
     }
 
     #[test]
