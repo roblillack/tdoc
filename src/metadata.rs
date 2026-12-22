@@ -178,11 +178,11 @@ pub fn extract(input: &str) -> crate::Result<(Option<Metadata>, &str)> {
 /// Finds the position of the closing `---` delimiter.
 fn find_closing_delimiter(s: &str) -> crate::Result<Option<usize>> {
     let mut pos = 0;
-    for line in s.lines() {
+    for line in s.split_inclusive('\n') {
         if line.trim() == "---" {
             return Ok(Some(pos));
         }
-        pos += line.len() + 1; // +1 for newline
+        pos += line.len();
     }
     Ok(None)
 }
@@ -319,6 +319,14 @@ mod tests {
         assert_eq!(meta.get("title").unwrap().as_str(), Some("Hello World"));
         assert_eq!(meta.get("author").unwrap().as_str(), Some("Test"));
         assert_eq!(content, "\nContent here");
+    }
+
+    #[test]
+    fn test_extract_with_crlf_line_breaks() {
+        let input = "---\r\ntitle: Hello\r\nauthor: World\r\n---\r\n\r\nContent";
+        let (metadata, content) = extract(input).unwrap();
+        assert_eq!(metadata.unwrap().len(), 2);
+        assert_eq!(content, "\r\nContent");
     }
 
     #[test]

@@ -30,7 +30,8 @@
 //!
 //! # Features
 //!
-//! - `markdown` (default): the `markdown` module, and YAML front matter
+//! - `markdown` (default): the `markdown` module, saving edited files without
+//!   reformatting them (the `source` module), and YAML front matter
 //!   (`metadata::extract`, `metadata::serialize`). Pulls in
 //!   `pulldown-cmark` and `serde_yaml`.
 //! - `cli` (default): the terminal pager, and what the `tdoc` program needs
@@ -60,6 +61,8 @@ pub mod metadata;
 #[cfg(feature = "cli")]
 pub mod pager;
 pub mod paragraph;
+#[cfg(feature = "markdown")]
+pub mod source;
 pub mod test_helpers;
 
 pub use document::Document;
@@ -67,6 +70,8 @@ pub use inline::{InlineStyle, Span};
 #[cfg(feature = "cli")]
 pub use pager::*;
 pub use paragraph::{ChecklistItem, DefinitionItem, Paragraph, ParagraphType, TableCell, TableRow};
+#[cfg(feature = "markdown")]
+pub use source::SourceDocument;
 
 /// Convenience result type used across parsing and writing APIs.
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
