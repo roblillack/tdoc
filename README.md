@@ -99,7 +99,7 @@ For the full FTML specification, see the [original repository](https://github.co
 
 AsciiDoc knows far more than tdoc's document model does. What has no equivalent is
 mapped to whatever comes closest: admonitions, sidebars, and examples become quotes,
-block titles become bold paragraphs, and headings below the third level become text.
+and block titles become bold paragraphs.
 Inline markup such as images, footnotes, and index terms is kept as it is when writing
 AsciiDoc again. The attributes in the header of a document become its metadata, just like
 the YAML front matter in Markdown.

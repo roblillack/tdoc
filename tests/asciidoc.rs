@@ -55,7 +55,10 @@ fn normalize(paragraphs: &mut [Paragraph]) {
             Paragraph::Text { content }
             | Paragraph::Header1 { content }
             | Paragraph::Header2 { content }
-            | Paragraph::Header3 { content } => {
+            | Paragraph::Header3 { content }
+            | Paragraph::Header4 { content }
+            | Paragraph::Header5 { content }
+            | Paragraph::Header6 { content } => {
                 normalize_spans(content);
                 // Whitespace at the end of a line is not significant.
                 if let Some(last) = content.last_mut() {
@@ -63,7 +66,7 @@ fn normalize(paragraphs: &mut [Paragraph]) {
                 }
                 content.retain(|span| span.has_content() || span.link_target.is_some());
             }
-            Paragraph::CodeBlock { content } => {
+            Paragraph::CodeBlock { content, .. } => {
                 normalize_spans(content);
                 if let Some(last) = content.last_mut() {
                     last.text = last.text.trim_end_matches('\n').to_string();
@@ -381,12 +384,28 @@ fn roundtrips_styles_around_links_and_code() {
     }
 }
 
+#[test]
+fn reads_and_writes_all_heading_levels() {
+    let source = "= One\n\n== Two\n\n=== Three\n\n==== Four\n\n===== Five\n\n====== Six\n";
+    let document = parse(source);
+    let levels: Vec<_> = document
+        .paragraphs
+        .iter()
+        .map(Paragraph::heading_level)
+        .collect();
+    assert_eq!(levels, (1..=6).map(Some).collect::<Vec<_>>());
+    assert_roundtrip(&document, "headings");
+
+    let mut output = Vec::new();
+    tdoc::asciidoc::write(&mut output, &document).expect("write");
+    assert_eq!(String::from_utf8(output).expect("UTF-8"), source);
+}
+
 /// Each case is AsciiDoc and the FTML it's equivalent to.
 #[test]
 fn maps_elements_to_the_document_model() {
     let cases = [
         ("a\nb +\nc", "<p>a b<br />c</p>"),
-        ("==== Deep", "<p>Deep</p>"),
         (".Title\nText", "<p><b>Title</b></p><p>Text</p>"),
         (
             "NOTE: Text",

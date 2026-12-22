@@ -2,8 +2,7 @@
 //!
 //! Parsing is done by the `asciidoc-parser` crate. Everything AsciiDoc knows but
 //! the document model doesn't is mapped to whatever comes closest: admonitions,
-//! sidebars and examples become quotes, block titles become bold paragraphs, and
-//! headings below the third level become text. Inline markup without an equivalent,
+//! sidebars and examples become quotes, and block titles become bold paragraphs. Inline markup without an equivalent,
 //! such as images and footnotes, keeps its source (see [`Span::raw`]), so
 //! [`write`] can put it back.
 //!
@@ -296,7 +295,9 @@ impl<'l> Output<'l> {
                     0 => Paragraph::new_header1(),
                     1 => Paragraph::new_header2(),
                     2 => Paragraph::new_header3(),
-                    _ => Paragraph::new_text(),
+                    3 => Paragraph::new_header4(),
+                    4 => Paragraph::new_header5(),
+                    _ => Paragraph::new_header6(),
                 };
                 self.paragraphs.push(heading.with_content(text));
                 let title = self.lines.range(section.section_title_source());
@@ -862,7 +863,10 @@ fn flatten_paragraphs(paragraphs: Vec<Paragraph>, output: &mut Vec<Span>) {
             | Paragraph::Header1 { content }
             | Paragraph::Header2 { content }
             | Paragraph::Header3 { content }
-            | Paragraph::CodeBlock { content } => push_line(content),
+            | Paragraph::Header4 { content }
+            | Paragraph::Header5 { content }
+            | Paragraph::Header6 { content }
+            | Paragraph::CodeBlock { content, .. } => push_line(content),
             Paragraph::Quote { children } => {
                 let mut spans = Vec::new();
                 flatten_paragraphs(children, &mut spans);

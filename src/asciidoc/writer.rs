@@ -147,7 +147,10 @@ pub(super) fn write_block(output: &mut String, paragraph: &Paragraph, context: C
         }
         Paragraph::Header2 { content } => write_heading(output, "==", content, context),
         Paragraph::Header3 { content } => write_heading(output, "===", content, context),
-        Paragraph::CodeBlock { content } => write_code_block(output, content),
+        Paragraph::Header4 { content } => write_heading(output, "====", content, context),
+        Paragraph::Header5 { content } => write_heading(output, "=====", content, context),
+        Paragraph::Header6 { content } => write_heading(output, "======", content, context),
+        Paragraph::CodeBlock { content, .. } => write_code_block(output, content),
         Paragraph::UnorderedList { entries } => {
             let marker = "*".repeat(context.bullets + 1);
             let context = Context {

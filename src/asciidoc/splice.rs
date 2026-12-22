@@ -317,7 +317,7 @@ impl Syntax for AsciidocSyntax {
             (Inner::Rows(rows), Paragraph::Table { rows: old }, Paragraph::Table { rows: new }) => {
                 splice_table(source, &block.range, rows, old, new)
             }
-            (_, Paragraph::CodeBlock { .. }, Paragraph::CodeBlock { content }) => {
+            (_, Paragraph::CodeBlock { .. }, Paragraph::CodeBlock { content, .. }) => {
                 Ok(splice_code_block(source, block, content))
             }
             _ if old.is_leaf() && new.is_leaf() => Ok(splice_text(source, block, old, new)),
@@ -478,6 +478,9 @@ fn splice_text(
         let level = |paragraph: &Paragraph| match paragraph {
             Paragraph::Header2 { .. } => Some(1),
             Paragraph::Header3 { .. } => Some(2),
+            Paragraph::Header4 { .. } => Some(3),
+            Paragraph::Header5 { .. } => Some(4),
+            Paragraph::Header6 { .. } => Some(5),
             _ => None,
         };
         let line = render_line(new.content());
