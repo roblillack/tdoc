@@ -472,16 +472,14 @@ first
 <div>third</div>
 : fourth
 --- tdoc markdown ---
-&lt;div>first&lt;/div>\
-\: second\
-
+<div>first</div>
+: second
 
 first
 : second
 
-&lt;div>third&lt;/div>\
-\: fourth\
-
+<div>third</div>
+: fourth
 
 === case 29 ===
 --- input ---
@@ -494,13 +492,13 @@ third
 <span>fifth</span>
 : sixth
 --- tdoc markdown ---
-&lt;span>first&lt;/span>
+<span>first</span>
 : second
 
 third
 : fourth
 
-&lt;span>fifth&lt;/span>
+<span>fifth</span>
 : sixth
 
 === case 30 ===

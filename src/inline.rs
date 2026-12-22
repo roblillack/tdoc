@@ -39,6 +39,25 @@ impl fmt::Display for InlineStyle {
     }
 }
 
+/// The format of a piece of [`RawSource`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SourceFormat {
+    /// Markdown, including HTML inside of a Markdown document.
+    Markdown,
+    /// HTML.
+    Html,
+}
+
+/// The source of a [`Span`] that says more than the document model can express.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RawSource {
+    /// The format the source is written in.
+    pub format: SourceFormat,
+    /// The source, exactly as it has to be written.
+    pub text: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 /// Inline-level node that holds styled or plain text content.
 ///
@@ -64,6 +83,13 @@ pub struct Span {
     pub text: String,
     pub link_target: Option<String>,
     pub children: Vec<Span>,
+    /// Set if this stands for markup that has no equivalent in the document
+    /// model, such as an image or an HTML tag in a Markdown document. The writer
+    /// of the same format writes this instead of the content, which is merely
+    /// what the span looks like everywhere else. Changing the content without
+    /// removing the source has no effect in that case, so editors should treat
+    /// such a span as a unit.
+    pub raw: Option<Box<RawSource>>,
 }
 
 impl Span {
@@ -74,6 +100,7 @@ impl Span {
             text: text.into(),
             link_target: None,
             children: Vec::new(),
+            raw: None,
         }
     }
 
@@ -84,6 +111,7 @@ impl Span {
             text: String::new(),
             link_target: None,
             children: Vec::new(),
+            raw: None,
         }
     }
 
@@ -113,6 +141,23 @@ impl Span {
     pub fn with_link_target(mut self, target: impl Into<String>) -> Self {
         self.link_target = Some(target.into());
         self
+    }
+
+    /// Sets the source of the span, returning the updated span.
+    pub fn with_raw(mut self, format: SourceFormat, text: impl Into<String>) -> Self {
+        self.raw = Some(Box::new(RawSource {
+            format,
+            text: text.into(),
+        }));
+        self
+    }
+
+    /// Returns the source of the span if there is any in the given format.
+    pub fn raw_source(&self, format: SourceFormat) -> Option<&str> {
+        self.raw
+            .as_deref()
+            .filter(|raw| raw.format == format)
+            .map(|raw| raw.text.as_str())
     }
 
     /// Removes redundant link descriptions when they match the target URL.

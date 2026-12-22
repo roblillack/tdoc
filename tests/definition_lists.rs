@@ -36,11 +36,6 @@ const KNOWN_ROUND_TRIP_GAPS: &[(usize, &str)] = &[
          identical, only its span segmentation differs",
     ),
     (
-        28,
-        "raw HTML blocks are not supported by the importer, so `<div>` terms come back as \
-         escaped text",
-    ),
-    (
         31,
         "a link reference definition plus a bare `:` yields an empty definition list, and an \
          empty list is dropped when written",

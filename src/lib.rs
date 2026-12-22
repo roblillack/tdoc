@@ -66,7 +66,7 @@ pub mod source;
 pub mod test_helpers;
 
 pub use document::Document;
-pub use inline::{InlineStyle, Span};
+pub use inline::{InlineStyle, RawSource, SourceFormat, Span};
 #[cfg(feature = "cli")]
 pub use pager::*;
 pub use paragraph::{ChecklistItem, DefinitionItem, Paragraph, ParagraphType, TableCell, TableRow};
