@@ -1,4 +1,4 @@
-[CNN](/) 11/6/2024&emsp14;
+[CNN](/) 11/6/2024
 
 Latest Stories
 

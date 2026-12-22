@@ -1,6 +1,6 @@
 # This is a motherfucking website.
 
-And it's fucking perfect.&emsp14;
+And it's fucking perfect.
 
 ## Seriously, what the fuck else do you want?
 
