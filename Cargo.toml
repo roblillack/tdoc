@@ -108,5 +108,9 @@ name = "asciidoc"
 required-features = ["asciidoc"]
 
 [[test]]
+name = "asciidoc_import"
+required-features = ["asciidoc"]
+
+[[test]]
 name = "asciidoc_splicing"
 required-features = ["asciidoc"]

@@ -56,9 +56,10 @@ pub(super) fn write_attributes(output: &mut String, metadata: &Metadata) {
     for (key, value) in metadata {
         let name: String = key
             .chars()
-            .map(|ch| if is_word(ch) { ch } else { '-' })
+            // Some names have blanks in them, like `man manual`.
+            .map(|ch| if is_word(ch) || ch == ' ' { ch } else { '-' })
             .collect();
-        let name = name.trim_start_matches('-');
+        let name = name.trim_start_matches(['-', ' ']).trim_end();
         if name.is_empty() {
             continue;
         }
@@ -410,7 +411,12 @@ pub(super) fn render_cell(content: &[Span]) -> String {
             }
         })
         .collect();
-    lines.join("\n")
+    let text = lines.join("\n");
+    // Blanks at the start of a cell are ignored, but matter in code.
+    if text.starts_with(' ') && !text.trim().is_empty() {
+        return format!("{EMPTY}{text}");
+    }
+    text
 }
 
 /// Expands to nothing, but keeps what follows from being at the start of a line.

@@ -150,6 +150,14 @@ fn convert_header(document: &asciidoc_parser::Document) -> Metadata {
     for attribute in header.attributes() {
         let name = attribute.name().data().to_string();
         let value = match attribute.value() {
+            InterpretedValue::Value(value) if name == "authors" && value.contains("; ") => {
+                Value::Array(
+                    value
+                        .split("; ")
+                        .map(|author| author.trim().into())
+                        .collect(),
+                )
+            }
             InterpretedValue::Value(value) => value.as_str().into(),
             InterpretedValue::Set => true.into(),
             InterpretedValue::Unset => false.into(),

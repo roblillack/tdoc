@@ -144,6 +144,21 @@ fn roundtrips_ftml_documents() {
 }
 
 #[test]
+fn roundtrips_asciidoc_documents() {
+    let mut files: Vec<_> = std::fs::read_dir("tests/data/asciidoc")
+        .expect("test files")
+        .map(|entry| entry.expect("test file").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "adoc"))
+        .collect();
+    files.sort();
+    assert!(!files.is_empty());
+    for path in files {
+        let source = std::fs::read_to_string(&path).expect("read test file");
+        assert_roundtrip(&parse(&source), &path.display().to_string());
+    }
+}
+
+#[test]
 fn roundtrips_nested_blocks() {
     let mut document = doc! {
         h1 { "Title" }
@@ -484,6 +499,25 @@ fn header_attributes_are_metadata() {
     let mut expected = document.clone();
     expected.metadata.as_mut().unwrap().sort_keys();
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn several_authors_stay_a_list() {
+    let from_line = parse("= Title\nJane Doe; John Doe\n\nText\n");
+    let output = write(&from_line);
+    assert_eq!(output, "= Title\n:authors: Jane Doe; John Doe\n\nText\n");
+    assert_eq!(parse(&output), from_line);
+}
+
+#[test]
+fn code_in_cells_stays_indented() {
+    let document = Document::new().with_paragraphs(vec![Paragraph::new_table().with_rows(vec![
+        TableRow::new().with_cells(vec![
+            TableCell::new_data().with_content(vec![Span::new_text("a")]),
+            TableCell::new_data().with_content(vec![Span::new_text("  indented")]),
+        ]),
+    ])]);
+    assert_roundtrip(&document, "indented cell");
 }
 
 #[test]

@@ -895,3 +895,37 @@ fn random_edits_survive_a_roundtrip() {
         );
     }
 }
+
+/// Edits the paragraphs of all AsciiDoc files in the tests. The others must stay as they
+/// are, and saving without changes must not change anything.
+#[test]
+fn edits_of_real_files_stay_local() {
+    let mut files: Vec<_> = std::fs::read_dir("tests/data/asciidoc")
+        .expect("test files")
+        .map(|entry| entry.expect("test file").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "adoc"))
+        .collect();
+    files.sort();
+    assert!(!files.is_empty());
+    for path in files {
+        let source = std::fs::read_to_string(&path).expect("read test file");
+        assert_eq!(edit(&source, |_| {}), source, "{path:?}");
+
+        let original = parse(&source);
+        let paragraphs = &original.document().paragraphs;
+        for idx in 0..paragraphs.len() {
+            if !matches!(&paragraphs[idx], Paragraph::Text { content } if !content.is_empty()) {
+                continue;
+            }
+            let mut document = original.document().clone();
+            let content = document.paragraphs[idx].content_mut();
+            content.insert(0, Span::new_text("New "));
+            let output = splice(&original, &document);
+            let reread = parse(&output);
+            let reread = &reread.document().paragraphs;
+            assert_eq!(reread.len(), paragraphs.len(), "{path:?}: {idx}");
+            assert_eq!(reread[..idx], paragraphs[..idx], "{path:?}: {idx}");
+            assert_eq!(reread[idx + 1..], paragraphs[idx + 1..], "{path:?}: {idx}");
+        }
+    }
+}
