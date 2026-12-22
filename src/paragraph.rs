@@ -14,6 +14,12 @@ pub enum ParagraphType {
     Header2,
     /// A level-3 heading (`<h3>`).
     Header3,
+    /// A level-4 heading (`<h4>`).
+    Header4,
+    /// A level-5 heading (`<h5>`).
+    Header5,
+    /// A level-6 heading (`<h6>`).
+    Header6,
     /// A preformatted code block (`<pre>`).
     CodeBlock,
     /// An ordered list (`<ol>`) paragraph.
@@ -39,6 +45,9 @@ impl fmt::Display for ParagraphType {
             ParagraphType::Header1 => "Header Lvl 1",
             ParagraphType::Header2 => "Header Lvl 2",
             ParagraphType::Header3 => "Header Lvl 3",
+            ParagraphType::Header4 => "Header Lvl 4",
+            ParagraphType::Header5 => "Header Lvl 5",
+            ParagraphType::Header6 => "Header Lvl 6",
             ParagraphType::CodeBlock => "Code Block",
             ParagraphType::OrderedList => "Ordered List",
             ParagraphType::UnorderedList => "Unordered List",
@@ -61,9 +70,25 @@ impl ParagraphType {
                 | ParagraphType::Header1
                 | ParagraphType::Header2
                 | ParagraphType::Header3
+                | ParagraphType::Header4
+                | ParagraphType::Header5
+                | ParagraphType::Header6
                 | ParagraphType::CodeBlock
                 | ParagraphType::HorizontalRule
         )
+    }
+
+    /// Returns the level of a heading, from 1 to 6.
+    pub fn heading_level(&self) -> Option<u8> {
+        match self {
+            ParagraphType::Header1 => Some(1),
+            ParagraphType::Header2 => Some(2),
+            ParagraphType::Header3 => Some(3),
+            ParagraphType::Header4 => Some(4),
+            ParagraphType::Header5 => Some(5),
+            ParagraphType::Header6 => Some(6),
+            _ => None,
+        }
     }
 
     /// Returns the canonical HTML tag used when serializing this paragraph type.
@@ -73,6 +98,9 @@ impl ParagraphType {
             ParagraphType::Header1 => "h1",
             ParagraphType::Header2 => "h2",
             ParagraphType::Header3 => "h3",
+            ParagraphType::Header4 => "h4",
+            ParagraphType::Header5 => "h5",
+            ParagraphType::Header6 => "h6",
             ParagraphType::CodeBlock => "pre",
             ParagraphType::OrderedList => "ol",
             ParagraphType::UnorderedList => "ul",
@@ -91,6 +119,9 @@ impl ParagraphType {
             "h1" => Some(ParagraphType::Header1),
             "h2" => Some(ParagraphType::Header2),
             "h3" => Some(ParagraphType::Header3),
+            "h4" => Some(ParagraphType::Header4),
+            "h5" => Some(ParagraphType::Header5),
+            "h6" => Some(ParagraphType::Header6),
             "pre" => Some(ParagraphType::CodeBlock),
             "ol" => Some(ParagraphType::OrderedList),
             "ul" => Some(ParagraphType::UnorderedList),
@@ -148,8 +179,19 @@ pub enum Paragraph {
     Header2 { content: Vec<Span> },
     /// A level-3 heading paragraph.
     Header3 { content: Vec<Span> },
+    /// A level-4 heading paragraph.
+    Header4 { content: Vec<Span> },
+    /// A level-5 heading paragraph.
+    Header5 { content: Vec<Span> },
+    /// A level-6 heading paragraph.
+    Header6 { content: Vec<Span> },
     /// A preformatted code block paragraph.
-    CodeBlock { content: Vec<Span> },
+    CodeBlock {
+        /// What is written behind the opening fence in Markdown. This is usually the
+        /// name of the language, but can have more to it, such as `rust,ignore`.
+        language: Option<String>,
+        content: Vec<Span>,
+    },
     /// An ordered list paragraph that owns list entries.
     OrderedList { entries: Vec<Vec<Paragraph>> },
     /// An unordered/bulleted list paragraph.
@@ -174,6 +216,9 @@ impl Paragraph {
             ParagraphType::Header1 => Self::new_header1(),
             ParagraphType::Header2 => Self::new_header2(),
             ParagraphType::Header3 => Self::new_header3(),
+            ParagraphType::Header4 => Self::new_header4(),
+            ParagraphType::Header5 => Self::new_header5(),
+            ParagraphType::Header6 => Self::new_header6(),
             ParagraphType::CodeBlock => Self::new_code_block(),
             ParagraphType::OrderedList => Self::new_ordered_list(),
             ParagraphType::UnorderedList => Self::new_unordered_list(),
@@ -213,10 +258,44 @@ impl Paragraph {
         }
     }
 
+    /// Convenience constructor for [`ParagraphType::Header4`].
+    pub fn new_header4() -> Self {
+        Self::Header4 {
+            content: Vec::new(),
+        }
+    }
+
+    /// Convenience constructor for [`ParagraphType::Header5`].
+    pub fn new_header5() -> Self {
+        Self::Header5 {
+            content: Vec::new(),
+        }
+    }
+
+    /// Convenience constructor for [`ParagraphType::Header6`].
+    pub fn new_header6() -> Self {
+        Self::Header6 {
+            content: Vec::new(),
+        }
+    }
+
     /// Convenience constructor for [`ParagraphType::CodeBlock`].
     pub fn new_code_block() -> Self {
         Self::CodeBlock {
+            language: None,
             content: Vec::new(),
+        }
+    }
+
+    /// Creates a heading. `level` is limited to what there is, from 1 to 6.
+    pub fn new_header(level: u8) -> Self {
+        match level {
+            0 | 1 => Self::new_header1(),
+            2 => Self::new_header2(),
+            3 => Self::new_header3(),
+            4 => Self::new_header4(),
+            5 => Self::new_header5(),
+            _ => Self::new_header6(),
         }
     }
 
@@ -268,6 +347,9 @@ impl Paragraph {
             Paragraph::Header1 { .. } => ParagraphType::Header1,
             Paragraph::Header2 { .. } => ParagraphType::Header2,
             Paragraph::Header3 { .. } => ParagraphType::Header3,
+            Paragraph::Header4 { .. } => ParagraphType::Header4,
+            Paragraph::Header5 { .. } => ParagraphType::Header5,
+            Paragraph::Header6 { .. } => ParagraphType::Header6,
             Paragraph::CodeBlock { .. } => ParagraphType::CodeBlock,
             Paragraph::OrderedList { .. } => ParagraphType::OrderedList,
             Paragraph::UnorderedList { .. } => ParagraphType::UnorderedList,
@@ -291,7 +373,10 @@ impl Paragraph {
             | Paragraph::Header1 { content }
             | Paragraph::Header2 { content }
             | Paragraph::Header3 { content }
-            | Paragraph::CodeBlock { content } => content,
+            | Paragraph::Header4 { content }
+            | Paragraph::Header5 { content }
+            | Paragraph::Header6 { content }
+            | Paragraph::CodeBlock { content, .. } => content,
             _ => &[],
         }
     }
@@ -303,7 +388,10 @@ impl Paragraph {
             | Paragraph::Header1 { content }
             | Paragraph::Header2 { content }
             | Paragraph::Header3 { content }
-            | Paragraph::CodeBlock { content } => content,
+            | Paragraph::Header4 { content }
+            | Paragraph::Header5 { content }
+            | Paragraph::Header6 { content }
+            | Paragraph::CodeBlock { content, .. } => content,
             _ => panic!("only leaf paragraphs contain inline content"),
         }
     }
@@ -315,8 +403,39 @@ impl Paragraph {
             Paragraph::Header1 { .. } => Paragraph::Header1 { content },
             Paragraph::Header2 { .. } => Paragraph::Header2 { content },
             Paragraph::Header3 { .. } => Paragraph::Header3 { content },
-            Paragraph::CodeBlock { .. } => Paragraph::CodeBlock { content },
+            Paragraph::Header4 { .. } => Paragraph::Header4 { content },
+            Paragraph::Header5 { .. } => Paragraph::Header5 { content },
+            Paragraph::Header6 { .. } => Paragraph::Header6 { content },
+            Paragraph::CodeBlock { language, .. } => Paragraph::CodeBlock { language, content },
             _ => panic!("only leaf paragraphs can hold inline content"),
+        }
+    }
+
+    /// Returns the level of a heading, from 1 to 6.
+    pub fn heading_level(&self) -> Option<u8> {
+        self.paragraph_type().heading_level()
+    }
+
+    /// Returns the language of a code block, if it has one.
+    pub fn language(&self) -> Option<&str> {
+        match self {
+            Paragraph::CodeBlock { language, .. } => language.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Sets the language of a code block. Whitespace around it is removed, and an
+    /// empty one is the same as none.
+    pub fn with_language(self, language: Option<&str>) -> Self {
+        match self {
+            Paragraph::CodeBlock { content, .. } => Paragraph::CodeBlock {
+                language: language
+                    .map(str::trim)
+                    .filter(|language| !language.is_empty())
+                    .map(str::to_string),
+                content,
+            },
+            _ => panic!("only code blocks have a language"),
         }
     }
 

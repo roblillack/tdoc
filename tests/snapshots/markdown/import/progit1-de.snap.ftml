@@ -4360,7 +4360,7 @@ $ git remote add local_proj /opt/git/project.git
   würdest Du das über ein Netzwerk machen.
 </p>
 
-<p>Die Vorteile</p>
+<h3>Die Vorteile</h3>
 
 <p>
   Die Vorteile von Datei-basierten Repositories sind die Einfachheit und das
@@ -4382,7 +4382,7 @@ $ git remote add local_proj /opt/git/project.git
   zurück.
 </p>
 
-<p>Die Nachteile</p>
+<h3>Die Nachteile</h3>
 
 <p>
   Die Nachteile von dieser Methode sind, dass ein gemeinsamer Zugriff im
@@ -4437,7 +4437,7 @@ $ git clone user@server:project.git
   der Du gerade eingeloggt bist.
 </p>
 
-<p>Die Vorteile</p>
+<h3>Die Vorteile</h3>
 
 <p>
   Die Vorteile von SSH sind vielseitig. Erstens, grundlegend musst Du es
@@ -4451,7 +4451,7 @@ $ git clone user@server:project.git
   Daten so kompakt wie möglich bevor es die Daten überträgt.
 </p>
 
-<p>Die Nachteile</p>
+<h3>Die Nachteile</h3>
 
 <p>
   Die negative Seite von SSH ist, dass Du Deine Repositories nicht anonym
@@ -4479,7 +4479,7 @@ $ git clone user@server:project.git
   Ausreichend zu sagen, dass das selten ist.
 </p>
 
-<p>Die Vorteile</p>
+<h3>Die Vorteile</h3>
 
 <p>
   Das Git Protokoll ist das schnellste verfügbare Transfer Protokoll. Wenn Du
@@ -4490,7 +4490,7 @@ $ git clone user@server:project.git
   ohne den Entschlüsselungs- und Authentifizierungs-Overhead.
 </p>
 
-<p>Die Nachteile</p>
+<h3>Die Nachteile</h3>
 
 <p>
   Die Negativseite des Git Protokoll ist das Fehlen der Authentifizierung. Es
@@ -4554,7 +4554,7 @@ $ git clone http://example.com/gitproject.git
   unterstützt, um Änderungen auf Deine Webseite zu schreiben.
 </p>
 
-<p>Die Vorteile</p>
+<h3>Die Vorteile</h3>
 
 <p>
   Die Positivseite beim Benutzen des HTTP-Protokolls ist, dass es einfach
@@ -4583,7 +4583,7 @@ $ git clone http://example.com/gitproject.git
   Firmen-Firewalls oft Traffic über den HTTP-Port erlauben.
 </p>
 
-<p>Die Nachteile</p>
+<h3>Die Nachteile</h3>
 
 <p>
   Die Unterseite vom Servieren von Deinem Repository über HTTP ist, dass es
@@ -4703,7 +4703,7 @@ $ git init --bare --shared
   organisieren sein.
 </p>
 
-<p>SSH-Zugriff</p>
+<h3>SSH-Zugriff</h3>
 
 <p>
   Wenn Du bereits einen Server hast, zu dem alle Entwickler SSH-Zugriff haben,
@@ -7628,7 +7628,7 @@ $ git checkout -b sc/ruby_client master
   erhältst, gibt es zwei Möglichkeiten, das zu tun: <code>git apply</code> und <code>git am</code>.
 </p>
 
-<p>Einen Patch verwenden: git apply</p>
+<h3>Einen Patch verwenden: git apply</h3>
 
 <p>
   Wenn der Patch mit <code>git diff</code> oder dem Unix Befehl <code>diff</code> erzeugt wurde, dann kannst Du ihn mit dem Befehl <code>git apply</code> anwenden. Nehmen wir an, Du hast den Patch nach <code>/tmp/patch-ruby-client.patch</code> gespeichert. Dann kannst Du ihn wie folgt verwenden:
@@ -7662,7 +7662,7 @@ error: ticgit.gemspec: patch does not apply
   Wenn dieser Befehl nichts ausgibt, sollte der Befehl sauber anwendbar sein.
 </p>
 
-<p>Einen Patch verwenden: git am</p>
+<h3>Einen Patch verwenden: git am</h3>
 
 <p>
   Wenn der Autor des Patches selbst mit Git arbeitet, kann er Dir das Leben
@@ -7972,7 +7972,7 @@ $ git diff master...contrib
   werden eine Reihe von Möglichkeiten besprechen, die Dir zur Verfügung stehen.
 </p>
 
-<p>Merge Workflows</p>
+<h3>Merge Workflows</h3>
 
 <p>
   Eine einfache Möglichkeit besteht darin, Deine Arbeit einfach in den <code>master</code> Branch zu mergen. In diesem Workflow hast Du einen <code>master</code> Branch, der eine stabilen Code beinhaltet. Wenn Du Änderungen in einem Topic
@@ -8018,7 +8018,7 @@ $ git diff master...contrib
   haben, fast-forwardest (xxx) Du den <code>master</code> Branch.
 </p>
 
-<p>Workflows für umfassende Merges</p>
+<h3>Workflows für umfassende Merges</h3>
 
 <p>
   Das Git Projekt selbst hat view dauerhafte Branches: <code>master</code>, <code>next</code>, <code>pu</code> („proposed updates“, d.h. vorgeschlagene Änderungen) und <code>maint</code> („maintenance backports“, d.h. xxx Rückportierungen). Wenn neue Änderungen
@@ -8058,7 +8058,7 @@ $ git diff master...contrib
   und zu verarbeiten.
 </p>
 
-<p>Rebase und Cherry Picking Workflows</p>
+<h3>Rebase und Cherry Picking Workflows</h3>
 
 <p>
   Andere Betreiber bevorzugen, neue Änderungen auf der Basis ihres <code>master</code> Branches zu rebasen oder zu cherry-picken statt sie zu mergen, um auf diese
@@ -8641,7 +8641,7 @@ Date:   Fri Nov 7 13:47:59 2008 -0500
   nicht in meinen Hauptbranch gemergt habe?“.
 </p>
 
-<p>Zwei-Punkte-Syntax</p>
+<h3>Zwei-Punkte-Syntax</h3>
 
 <p>
   Die gängigste Weise, Commit-Reihen anzugeben, ist die Zwei-Punkte-Notation.
@@ -8693,7 +8693,7 @@ $ git log origin/master..HEAD
   Du dieselben Commits wie im vorherigen Beispiel auch mit <code>git log origin/master..</code> anzeigen lassen. Git fügt dann HEAD auf der rechten Seite ein.
 </p>
 
-<p>Mehrere Bezugspunkte</p>
+<h3>Mehrere Bezugspunkte</h3>
 
 <p>
   Die Zwei-Punkte-Syntax ist eine nützliche Abkürzung, aber möglicherweise
@@ -8725,7 +8725,7 @@ $ git log refA refB --not refC
   Du herausfinden kannst, was in welchen Deiner Branches enthalten ist.
 </p>
 
-<p>Drei-Punkte-Syntax</p>
+<h3>Drei-Punkte-Syntax</h3>
 
 <p>
   Die letzte wichtige Syntax, mit der man Commit-Reihen spezifizieren kann, ist
@@ -9627,7 +9627,7 @@ f3cc40e changed my name a bit
   möchte hier ein paar der Möglichkeiten dieses Werkzeugs vorstellen.
 </p>
 
-<p>Löschen einer Datei aus jedem Commit</p>
+<h3>Löschen einer Datei aus jedem Commit</h3>
 
 <p>
   Dieses Szenario tritt sogar relativ häufig auf. Nehmen wir einmal an, jemand
@@ -9661,7 +9661,7 @@ Ref 'refs/heads/master' was rewritten
   Branch master auf diesen Testzweig setzen. Wenn man an den Befehl <code>filter-branch</code> die Option <code>--all</code> anfügt, führt Git diesen Vorgang für jeden vorhandenen Zweig aus.
 </p>
 
-<p>Aus einem Unterverzeichnis das neue Wurzelverzeichnis machen</p>
+<h3>Aus einem Unterverzeichnis das neue Wurzelverzeichnis machen</h3>
 
 <p>
   Wenn man zum Beispiel ein Projekt aus einem anderen Versionskontrollwerkzeug
@@ -9681,7 +9681,7 @@ Ref 'refs/heads/master' was rewritten
   die nicht eine Änderung des „trunk“-Verzeichnisses beinhalten.
 </p>
 
-<p>E-Mail Adresse in jedem Commit ändern</p>
+<h3>E-Mail Adresse in jedem Commit ändern</h3>
 
 <p>
   Verflixt, es ist schon wieder passiert. Du hast vergessen, den Befehl <code>git config</code> auszuführen und Deinen Namen und E-Mail-Adresse zu setzen, bevor Du mit der
@@ -10642,7 +10642,7 @@ $ git config --help
   Die Hilfeseite zu <code>git config</code> listet alle verfügbaren Optionen sehr detailliert auf.
 </p>
 
-<p>core.editor</p>
+<h3>core.editor</h3>
 
 <p>
   In der Grundeinstellung benutzt Git Deinen Standard Texteditor oder greift
@@ -10660,7 +10660,7 @@ $ git config --global core.editor emacs
   davon welcher Standard Shell-Editor gesetzt ist.
 </p>
 
-<p>commit.template</p>
+<h3>commit.template</h3>
 
 <p>
   Wenn Du diese Einstellung auf einen Pfad zu einer Datei auf Deinem System
@@ -10717,7 +10717,7 @@ what happened
   erhöht die Chance, dass diese Richtlinie auch eingehalten wird.
 </p>
 
-<p>core.pager</p>
+<h3>core.pager</h3>
 
 <p>
   Die Einstellung <code>core.pager</code> legt fest, welche Anwendung zur Seitenanzeige benutzt wird, wenn Git Text
@@ -10734,7 +10734,7 @@ $ git config --global core.pager ''
   anzeigen, egal wie lange sie ist.
 </p>
 
-<p>user.signingkey</p>
+<h3>user.signingkey</h3>
 
 <p>
   Falls Du signierte kommentierte Tags erstellst (wie in Kapitel 2
@@ -10756,7 +10756,7 @@ $ git config --global user.signingkey &lt;gpg-key-id&gt;
 $ git tag -s &lt;tag-name&gt;
 </pre>
 
-<p>core.excludesfile</p>
+<h3>core.excludesfile</h3>
 
 <p>
   In Kapitel 2 habe ich bereits beschrieben, wie Du mit Hilfe der
@@ -10767,7 +10767,7 @@ $ git tag -s &lt;tag-name&gt;
   einer Datei ein, welche entsprechend einer <code>.gitignore</code> Datei aufgebaut ist.
 </p>
 
-<p>help.autocorrect</p>
+<h3>help.autocorrect</h3>
 
 <p>
   Diese Option ist in Git ab Version 1.6.1 verfügbar. Wenn Du in Git einen
@@ -10795,7 +10795,7 @@ Did you mean this?
   Optionen kannst Du die Farben an Deine Vorlieben anpassen.
 </p>
 
-<p>color.ui</p>
+<h3>color.ui</h3>
 
 <p>
   Wenn Du Git entsprechend konfigurierst, wird es den Großteil der Ausgaben
@@ -10822,7 +10822,7 @@ $ git config --global color.ui true
   die Ausgabe zu verwenden. Die Einstellung <code>color.ui = true</code> sollte aber in den meisten Fällen Deinen Anforderungen genügen.
 </p>
 
-<p><code>color.*</code></p>
+<h3><code>color.*</code></h3>
 
 <p>
   Falls Du im Detail einstellen willst, welche Befehle wie gefärbt werden, dann
@@ -11028,7 +11028,7 @@ $ git config --global merge.tool kdiff3
   eingreifen.
 </p>
 
-<p>core.autocrlf</p>
+<h3>core.autocrlf</h3>
 
 <p>
   Falls Du unter Windows programmierst oder ein anderes System benutzt und mit
@@ -11082,7 +11082,7 @@ $ git config --global core.autocrlf input
 $ git config --global core.autocrlf false
 </pre>
 
-<p>core.whitespace</p>
+<h3>core.whitespace</h3>
 
 <p>
   Git ist so voreingestellt, dass es einige Leerzeichen Probleme erkennen und
@@ -11148,7 +11148,7 @@ $ git apply --whitespace=fix &lt;patch&gt;
   Parameter, die Du Dir anschauen solltest.
 </p>
 
-<p>receive.fsckObjects</p>
+<h3>receive.fsckObjects</h3>
 
 <p>
   Die Objekte, die Git durch einen Push empfängt, werden von Haus aus nicht auf
@@ -11169,7 +11169,7 @@ $ git config --system receive.fsckObjects true
   wird. Damit ist sichergestellt, dass kein Client korrupte Daten einspeist.
 </p>
 
-<p>receive.denyNonFastForwards</p>
+<h3>receive.denyNonFastForwards</h3>
 
 <p>
   Falls Du auf Commits, die bereits gepusht sind, einen Rebase anwendest, und
@@ -11198,7 +11198,7 @@ $ git config --system receive.denyNonFastForwards true
   entsprechen nur für bestimmte Benutzergruppen verweigern.
 </p>
 
-<p>receive.denyDeletes</p>
+<h3>receive.denyDeletes</h3>
 
 <p>
   Es ist möglich die Option <code>denyNonFastForwards</code> zu umgehen, indem man den Remote Branch zuerst löscht und dann mit einer
@@ -11252,7 +11252,7 @@ $ git config --system receive.denyDeletes true
   es solche Dateien unterscheiden kann.
 </p>
 
-<p>Binärdateien erkennen</p>
+<h3>Binärdateien erkennen</h3>
 
 <p>
   Manche Dateien sehen zwar wie Textdateien aus, sollten aber streng genommen
@@ -11287,7 +11287,7 @@ $ git config --system receive.denyDeletes true
 *.pbxproj binary
 </pre>
 
-<p>Diff bei Binärdateien</p>
+<h3>Diff bei Binärdateien</h3>
 
 <p>
   Mit Hilfe der Git Attribute können Unterschiede in binären Dateien effektiv
@@ -11320,7 +11320,7 @@ $ git config --system receive.denyDeletes true
   durchaus auf einen Versuch ankommen lassen.
 </p>
 
-<p>MS Word files</p>
+<h3>MS Word files</h3>
 
 <p>
   Als erstes werden wir die beschriebene Technik benutzen um eines der
@@ -11404,7 +11404,7 @@ index c1c8a0a..b93c9e4 100644
   perfekt.
 </p>
 
-<p>OpenDocument Textdateien</p>
+<h3>OpenDocument Textdateien</h3>
 
 <p>
   Bei OpenDocument Textdateien (<code>*.odt</code>), die mit OpenOffice erstellt wurden, können wir die gleiche
@@ -11475,7 +11475,7 @@ chmod +x /usr/local/bin/odt-to-txt
   Jetzt kann Dir <code>git diff</code> aufzeigen, was sich in <code>.odt</code> Dateien geändert hat.
 </p>
 
-<p>Bilddateien</p>
+<h3>Bilddateien</h3>
 
 <p>
   Auf diese Art und Weise kann man ein weiteres, interessantes Problem lösen.
@@ -11687,7 +11687,7 @@ $ cat date_test.txt
   in ein Archiv exportierst.
 </p>
 
-<p>export-ignore</p>
+<h3>export-ignore</h3>
 
 <p>
   Du kannst Git anweisen gewisse Dateien oder Verzeichnisse nicht zu
@@ -11711,7 +11711,7 @@ test/ export-ignore
   Verzeichnis nicht mit in das Archiv aufgenommen.
 </p>
 
-<p>export-subst</p>
+<h3>export-subst</h3>
 
 <p>
   Auch das einfache Ersetzen von Schlüsselwörtern ist bei einem
@@ -11820,7 +11820,7 @@ Merge made by recursive.
   den Arbeitsablauf mit E-Mails und den Rest der Client Skripte.
 </p>
 
-<p>Hooks für den Commit Vorgang</p>
+<h3>Hooks für den Commit Vorgang</h3>
 
 <p>
   Die ersten vier Hooks hängen mit dem Commit Prozess zusammen. Der <code>pre-commit</code> Hook wird zuerst ausgeführt, schon bevor Du die Commit Nachricht eingegeben
@@ -11880,7 +11880,7 @@ Merge made by recursive.
   sie können auch von ihnen jederzeit verändert oder umgangen werden.
 </p>
 
-<p>Hooks für den Arbeitsablauf mit E-Mails</p>
+<h3>Hooks für den Arbeitsablauf mit E-Mails</h3>
 
 <p>
   Für einen E-Mail basierten Arbeitsablauf kannst Du drei Hooks auf dem Client
@@ -11914,7 +11914,7 @@ Merge made by recursive.
   werden.
 </p>
 
-<p>Weitere Hooks für den Client</p>
+<h3>Weitere Hooks für den Client</h3>
 
 <p>
   Der <code>pre-rebase</code> Hook wird ausgeführt, bevor ein Rebase gestartet wird. Durch einen
@@ -11955,7 +11955,7 @@ Merge made by recursive.
   beliebig komplexe Push Richtlinie umsetzen.
 </p>
 
-<p>pre-receive und post-receive</p>
+<h3>pre-receive und post-receive</h3>
 
 <p>
   Das erste Skript, dass ausgeführt wird, wenn ein Push von einem Client
@@ -11983,7 +11983,7 @@ Merge made by recursive.
   Zeit in Anspruch nimmt.
 </p>
 
-<p>update</p>
+<h3>update</h3>
 
 <p>
   Das Update Skript ist dem <code>pre-receive</code> Skript sehr ähnlich, außer dass es für jeden Branch, den der Client
@@ -12054,7 +12054,7 @@ puts "Enforcing Policies... \n(#{$refname}) (#{$oldrev[0,6]}) (#{$newrev[0,6]})"
   diese Art und Weise ist es für mich einfacher das Ganze zu demonstrieren.
 </p>
 
-<p>Format der Commit Nachricht erzwingen</p>
+<h3>Format der Commit Nachricht erzwingen</h3>
 
 <p>
   Deine erste Herausforderung wird es sein, sicherzustellen, dass jede Commit
@@ -12151,7 +12151,7 @@ check_message_format
   enthält, die nicht Deinen Regeln entspricht.
 </p>
 
-<p>Einrichten eines benutzerspezifischen ACL-Systems</p>
+<h3>Einrichten eines benutzerspezifischen ACL-Systems</h3>
 
 <p>
   Nehmen wir einmal an, dass Du für Deine Projekte ein Mechanismus einrichten
@@ -12296,7 +12296,7 @@ check_directory_perms
   Commit-Nachrichten gepusht werden können.
 </p>
 
-<p>Verweigern von Pushes, welche nicht einem Fast-Forward entsprechen</p>
+<h3>Verweigern von Pushes, welche nicht einem Fast-Forward entsprechen</h3>
 
 <p>
   Nun müssen wir unser System nur noch so einrichten, dass es nur Fast-Forward
@@ -13133,7 +13133,7 @@ Resetting to the latest refs/remotes/trunk
   damit zu arbeiten. Dennoch kannst Du mit <code>git svn</code> Zweige in Subversion anlegen und Commits darin durchführen.
 </p>
 
-<p>Einen neuen SVN-Zweig anlegen</p>
+<h3>Einen neuen SVN-Zweig anlegen</h3>
 
 <p>
   Um einen neuen Zweig in Subversion anzulegen, führst Du <code>git svn branch [branchname]</code> aus:
@@ -13210,7 +13210,7 @@ $ git branch opera remotes/opera
   für Dich tat:
 </p>
 
-<p>Historie im SVN-Stil</p>
+<h3>Historie im SVN-Stil</h3>
 
 <p>
   Wenn Du an Subversion gewöhnt bist und Deine Historie so sehen möchtest, wie
@@ -13244,7 +13244,7 @@ updated the changelog
   Subversion-Server.
 </p>
 
-<p>SVN Vermerke (SVN Annotation)</p>
+<h3>SVN Vermerke (SVN Annotation)</h3>
 
 <p>
   Genauso wie das Kommando <code>git svn log</code> den <code>svn log</code>-Befehl offline simuliert kannst Du das Pendant zu <code>svn annotate</code> mit dem Befehl <code>git svn blame [FILE]</code> ausführen. Die Ausgabe sieht so aus:
@@ -13272,7 +13272,7 @@ $ git svn blame README.txt
   übertragen wurden.
 </p>
 
-<p>SVN-Server-Informationen</p>
+<h3>SVN-Server-Informationen</h3>
 
 <p>
   Die selben Informationen wie bei <code>svn info</code> bekommst Du, wenn Du <code>git svn info</code> ausführst:
@@ -13298,7 +13298,7 @@ Last Changed Date: 2009-05-02 16:07:37 -0700 (Sat, 02 May 2009)
   warst.
 </p>
 
-<p>Ignorieren, was Subversion ignoriert</p>
+<h3>Ignorieren, was Subversion ignoriert</h3>
 
 <p>
   Wenn Du ein Subversion-Repository klonst, das irgendwo <code>svn:ignore</code> Eigenschaften definiert hat, wirst Du die <code>.gitignore</code>-Dateien wahrscheinlich entsprechend setzen, damit Du nicht aus Versehen
@@ -15378,7 +15378,7 @@ walk a11bef06a3f659402fe7563abf99ad00de2209e6
   für den Upload und ein Paar für den Download von Daten.
 </p>
 
-<p>Daten hochladen</p>
+<h3>Daten hochladen</h3>
 
 <p>
   Um Daten an einen serverseitigen Prozess zu schicken, verwendet Git die
@@ -15441,7 +15441,7 @@ $ ssh -x git@github.com "git-receive-pack 'schacon/simplegit-progit.git'"
 000Aunpack ok
 </pre>
 
-<p>Daten herunterladen</p>
+<h3>Daten herunterladen</h3>
 
 <p>
   Wenn Du Daten herunterlädst, sind daran die Prozesse <code>fetch-pack</code> und <code>upload-pack</code> beteiligt. Der Client startet einen <code>fetch-pack</code>-Prozess, der sich mit einem <code>upload-pack</code>-Prozess auf dem Server verbindet, um auszuhandeln, welche Daten

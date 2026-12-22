@@ -716,7 +716,9 @@ impl MarkdownBuilder {
                     HeadingLevel::H1 => ParagraphType::Header1,
                     HeadingLevel::H2 => ParagraphType::Header2,
                     HeadingLevel::H3 => ParagraphType::Header3,
-                    _ => ParagraphType::Text,
+                    HeadingLevel::H4 => ParagraphType::Header4,
+                    HeadingLevel::H5 => ParagraphType::Header5,
+                    HeadingLevel::H6 => ParagraphType::Header6,
                 };
                 self.start_paragraph(paragraph_type);
             }
@@ -762,8 +764,14 @@ impl MarkdownBuilder {
                     Span::new_styled(InlineStyle::Link).with_link_target(dest_url.into_string());
                 self.ensure_paragraph().start_inline(span);
             }
-            Tag::CodeBlock(_) => {
-                self.start_paragraph(ParagraphType::CodeBlock);
+            Tag::CodeBlock(kind) => {
+                let language = match kind {
+                    CodeBlockKind::Fenced(info) if !info.trim().is_empty() => {
+                        Some(info.trim().to_string())
+                    }
+                    _ => None,
+                };
+                self.start_paragraph(ParagraphType::CodeBlock).language = language;
             }
             Tag::FootnoteDefinition(name) => {
                 self.close_open_paragraphs();
@@ -1325,7 +1333,12 @@ impl MarkdownBuilder {
                 | Paragraph::Header1 { content: mut spans }
                 | Paragraph::Header2 { content: mut spans }
                 | Paragraph::Header3 { content: mut spans }
-                | Paragraph::CodeBlock { content: mut spans } => {
+                | Paragraph::Header4 { content: mut spans }
+                | Paragraph::Header5 { content: mut spans }
+                | Paragraph::Header6 { content: mut spans }
+                | Paragraph::CodeBlock {
+                    content: mut spans, ..
+                } => {
                     if spans.is_empty() {
                         continue;
                     }
@@ -1442,6 +1455,8 @@ fn add_definition_description(items: &mut Vec<DefinitionItem>, paragraphs: Vec<P
 
 struct ParagraphContext {
     paragraph_type: ParagraphType,
+    /// The language of a code block.
+    language: Option<String>,
     spans: Vec<Span>,
     inline_stack: Vec<Span>,
 }
@@ -1450,6 +1465,7 @@ impl ParagraphContext {
     fn new(paragraph_type: ParagraphType) -> Self {
         Self {
             paragraph_type,
+            language: None,
             spans: Vec::new(),
             inline_stack: Vec::new(),
         }
@@ -1519,7 +1535,10 @@ impl ParagraphContext {
             | Paragraph::Header1 { content }
             | Paragraph::Header2 { content }
             | Paragraph::Header3 { content }
-            | Paragraph::CodeBlock { content } => {
+            | Paragraph::Header4 { content }
+            | Paragraph::Header5 { content }
+            | Paragraph::Header6 { content }
+            | Paragraph::CodeBlock { content, .. } => {
                 for span in content {
                     self.push_span(span);
                 }
@@ -1595,7 +1614,11 @@ impl ParagraphContext {
             }
         }
 
-        Paragraph::new(self.paragraph_type).with_content(self.spans)
+        let paragraph = Paragraph::new(self.paragraph_type).with_content(self.spans);
+        match self.language {
+            Some(language) => paragraph.with_language(Some(&language)),
+            None => paragraph,
+        }
     }
 }
 
@@ -1802,8 +1825,9 @@ fn write_paragraph<W: Write>(
             let content = render_spans_to_string(content)?;
             write_wrapped_lines(writer, prefix, continuation_prefix, &content)?;
         }
-        Paragraph::CodeBlock { content } => {
-            write_code_block(writer, prefix, continuation_prefix, content)?;
+        Paragraph::CodeBlock { language, content } => {
+            let language = language.as_deref().unwrap_or_default();
+            write_code_block(writer, prefix, continuation_prefix, language, content)?;
         }
         Paragraph::Header1 { content } => {
             write_heading(writer, prefix, "#", content)?;
@@ -1813,6 +1837,15 @@ fn write_paragraph<W: Write>(
         }
         Paragraph::Header3 { content } => {
             write_heading(writer, prefix, "###", content)?;
+        }
+        Paragraph::Header4 { content } => {
+            write_heading(writer, prefix, "####", content)?;
+        }
+        Paragraph::Header5 { content } => {
+            write_heading(writer, prefix, "#####", content)?;
+        }
+        Paragraph::Header6 { content } => {
+            write_heading(writer, prefix, "######", content)?;
         }
         Paragraph::Quote { children } => {
             let quote_prefix = format!("{}> ", prefix);
@@ -2023,10 +2056,29 @@ fn write_checklist_items<W: Write>(
     Ok(())
 }
 
+/// The language as it can be written behind a fence.
+fn language_line(language: &str) -> String {
+    language.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A fence of tildes that is longer than all others in the code.
+fn tilde_fence(code: &str) -> String {
+    let longest = code
+        .lines()
+        .map(|line| {
+            let line = line.trim_start();
+            line.len() - line.trim_start_matches('~').len()
+        })
+        .max()
+        .unwrap_or(0);
+    "~".repeat((longest + 1).max(3))
+}
+
 fn write_code_block<W: Write>(
     writer: &mut W,
     prefix: &str,
     continuation_prefix: &str,
+    language: &str,
     spans: &[Span],
 ) -> std::io::Result<()> {
     let mut content = String::new();
@@ -2044,8 +2096,13 @@ fn write_code_block<W: Write>(
         })
         .max()
         .unwrap_or(0);
-    let fence = "`".repeat((longest + 1).max(3));
-    writeln!(writer, "{}{}", prefix, fence)?;
+    let mut fence = "`".repeat((longest + 1).max(3));
+    let language = language_line(language);
+    if language.contains('`') {
+        // Not possible behind a fence of backticks.
+        fence = tilde_fence(&normalized);
+    }
+    writeln!(writer, "{}{}{}", prefix, fence, language)?;
 
     if !normalized.is_empty() {
         let mut ends_with_newline = false;
@@ -3657,7 +3714,7 @@ mod tests {
         let input = "```\nhello\nworld\n```";
         let parsed = parse(Cursor::new(input)).unwrap();
         assert_eq!(parsed.paragraphs.len(), 1);
-        if let crate::Paragraph::CodeBlock { content } = &parsed.paragraphs[0] {
+        if let crate::Paragraph::CodeBlock { content, .. } = &parsed.paragraphs[0] {
             assert_eq!(content.len(), 1);
             // Trailing newline from pulldown_cmark should be stripped
             assert_eq!(content[0].text, "hello\nworld");

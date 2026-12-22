@@ -1433,6 +1433,9 @@ fn normalize_paragraph_spaces(paragraph: &mut Paragraph) {
         | Paragraph::Header1 { .. }
         | Paragraph::Header2 { .. }
         | Paragraph::Header3 { .. }
+        | Paragraph::Header4 { .. }
+        | Paragraph::Header5 { .. }
+        | Paragraph::Header6 { .. }
         | Paragraph::CodeBlock { .. }
         | Paragraph::HorizontalRule => {}
     }
@@ -1721,7 +1724,7 @@ mod tests {
         let input = "<pre>\nhello\nworld\n</pre>";
         let parsed = parse(Cursor::new(input)).unwrap();
         assert_eq!(parsed.paragraphs.len(), 1);
-        if let crate::Paragraph::CodeBlock { content } = &parsed.paragraphs[0] {
+        if let crate::Paragraph::CodeBlock { content, .. } = &parsed.paragraphs[0] {
             assert_eq!(content.len(), 1);
             // Trailing newline should be stripped
             assert_eq!(content[0].text, "hello\nworld");

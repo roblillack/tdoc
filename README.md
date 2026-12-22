@@ -124,8 +124,8 @@ Whatever format you read, tdoc parses it into the same document tree, a hierarch
 ### Block-level Elements
 
 - **Text paragraphs** (`<p>`)
-- **Headers** (`<h1>`, `<h2>`, `<h3>`)
-- **Code blocks** (`<pre>`)
+- **Headers** (`<h1>` to `<h6>`; FTML and Gemtext only have three levels)
+- **Code blocks** (`<pre>`), with the language if there is one (Markdown and HTML only)
 - **Lists** - ordered (`<ol>`) or unordered (`<ul>`)
 - **Checklists** (`<ul>` whose items begin with checkboxes, or Markdown `- [ ]` task lists)
 - **Blockquotes** (`<blockquote>`)
