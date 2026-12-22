@@ -1847,13 +1847,23 @@ fn write_code_block<W: Write>(
     continuation_prefix: &str,
     spans: &[Span],
 ) -> std::io::Result<()> {
-    writeln!(writer, "{}```", prefix)?;
-
     let mut content = String::new();
     for span in spans {
         collect_plain_text(span, &mut content);
     }
     let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
+
+    // The code may contain a fence itself, so this one has to be longer.
+    let longest = normalized
+        .lines()
+        .map(|line| {
+            let line = line.trim_start();
+            line.len() - line.trim_start_matches('`').len()
+        })
+        .max()
+        .unwrap_or(0);
+    let fence = "`".repeat((longest + 1).max(3));
+    writeln!(writer, "{}{}", prefix, fence)?;
 
     if !normalized.is_empty() {
         let mut ends_with_newline = false;
@@ -1868,7 +1878,7 @@ fn write_code_block<W: Write>(
         }
     }
 
-    writeln!(writer, "{}```", continuation_prefix)?;
+    writeln!(writer, "{}{}", continuation_prefix, fence)?;
     Ok(())
 }
 
