@@ -13,7 +13,7 @@
 //! [`html::parse_with_source`](crate::html::parse_with_source) and
 //! [`html::write_spliced`](crate::html::write_spliced).
 
-use crate::paragraph::Paragraph;
+use crate::paragraph::{Paragraph, ParagraphType};
 use crate::{ChecklistItem, Document, InlineStyle, Span};
 use std::io;
 use std::ops::Range;
@@ -401,7 +401,7 @@ pub(crate) fn group(
         let len = units[unit].len();
         let types_match = new.get(first..first + len).is_some_and(|new| {
             let mut pairs = old[units[unit].clone()].iter().zip(new);
-            pairs.all(|(old, new)| old.paragraph_type() == new.paragraph_type())
+            pairs.all(|(old, new)| is_alike(old, new))
         });
         let mut count = 1;
         let mut deleted = Vec::new();
@@ -437,7 +437,7 @@ pub(crate) fn group(
             }
             let place = inserted.iter().position(|op| {
                 matches!(op, Op::Insert(idx) if new[*idx] == *body
-                    || !is_text && new[*idx].paragraph_type() == body.paragraph_type())
+                    || !is_text && is_alike(&new[*idx], body))
             });
             if place.is_some() {
                 output.push((Op::Insert(first), 1));
@@ -601,6 +601,16 @@ pub(crate) fn plan<T: PartialEq>(
     ops
 }
 
+/// Whether two paragraphs are of the same type, or are written in the same way: an alert
+/// is a quote with something in front of it.
+pub(crate) fn is_alike(old: &Paragraph, new: &Paragraph) -> bool {
+    let type_of = |paragraph: &Paragraph| match paragraph.paragraph_type() {
+        ParagraphType::Alert => ParagraphType::Quote,
+        other => other,
+    };
+    type_of(old) == type_of(new)
+}
+
 /// How well one paragraph can take the place of another, from 1 to 400.
 /// Paragraphs of the same type always win over those of different ones.
 pub(crate) fn similarity(old: &Paragraph, new: &Paragraph) -> u32 {
@@ -609,13 +619,14 @@ pub(crate) fn similarity(old: &Paragraph, new: &Paragraph) -> u32 {
         (common * 100 / old.len().max(new.len()).max(1)) as u32
     }
 
-    if old.paragraph_type() != new.paragraph_type() {
+    if !is_alike(old, new) {
         return 1;
     }
     let content = match (old, new) {
-        (Paragraph::Quote { children: old, .. }, Paragraph::Quote { children: new, .. }) => {
-            shared(old, new)
-        }
+        (
+            Paragraph::Quote { children: old } | Paragraph::Alert { children: old, .. },
+            Paragraph::Quote { children: new } | Paragraph::Alert { children: new, .. },
+        ) => shared(old, new),
         (Paragraph::Checklist { items: old }, Paragraph::Checklist { items: new }) => {
             shared(old, new)
         }
@@ -817,9 +828,8 @@ impl<'a> Splicer<'a> {
                 }
                 let text = self.render(new, &line_prefix(source, block.range.start))?;
                 // An empty paragraph consists of nothing but the lines around it.
-                let same_type = block.paragraphs.len() == 1
-                    && !text.is_empty()
-                    && old.paragraph_type() == new.paragraph_type();
+                let same_type =
+                    block.paragraphs.len() == 1 && !text.is_empty() && is_alike(old, new);
                 self.push(&text, new, new, true, !same_type);
                 for new in &group[1..] {
                     self.insert(new)?;

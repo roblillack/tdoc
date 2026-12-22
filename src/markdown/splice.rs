@@ -5,9 +5,9 @@ use super::{
     needs_block_separator, write_checklist_items, write_paragraph, write_paragraphs,
 };
 use crate::source::{
-    checklist_similarity, entry_similarity, is_empty, join_items, line_break, line_prefix, plan,
-    splice_blocks, with_line_breaks, Container, ContainerKind, Inner, Op, SourceBlock, SourceItem,
-    Syntax,
+    checklist_similarity, entry_similarity, is_alike, is_empty, join_items, line_break,
+    line_prefix, plan, splice_blocks, with_line_breaks, Container, ContainerKind, Inner, Op,
+    SourceBlock, SourceItem, Syntax,
 };
 use crate::{ChecklistItem, Paragraph, Span};
 use std::io;
@@ -28,9 +28,11 @@ impl Syntax for MarkdownSyntax {
         new: &Paragraph,
     ) -> io::Result<Option<String>> {
         match (&block.inner, old, new) {
-            (Inner::Blocks(blocks), Paragraph::Quote { .. }, Paragraph::Quote { .. }) => {
-                splice_quote(source, &block.range, blocks, old, new)
-            }
+            (
+                Inner::Blocks(blocks),
+                Paragraph::Quote { .. } | Paragraph::Alert { .. },
+                Paragraph::Quote { .. } | Paragraph::Alert { .. },
+            ) => splice_quote(source, &block.range, blocks, old, new),
             (
                 Inner::Items(items),
                 Paragraph::UnorderedList { entries: old },
@@ -181,7 +183,7 @@ fn splice_code_block(
     Some(output)
 }
 
-/// Writes a quote. The first line of an alert is not one of its blocks.
+/// Writes a quote or alert. The first line of an alert is not one of its blocks.
 fn splice_quote(
     source: &str,
     range: &Range<usize>,
@@ -301,7 +303,7 @@ fn splice_container_with(
     if new.is_empty() || last.paragraphs.end != old.len() {
         return Ok(None);
     }
-    if kind == ContainerKind::ListItem && old[0].paragraph_type() != new[0].paragraph_type() {
+    if kind == ContainerKind::ListItem && !is_alike(&old[0], &new[0]) {
         // Not everything can be on the same line as the marker.
         return Ok(None);
     }

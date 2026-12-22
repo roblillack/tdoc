@@ -200,7 +200,9 @@ fn replace(paragraphs: &mut [Paragraph], old: &str, new: &str) {
     }
     fn in_paragraphs(paragraphs: &mut [Paragraph], old: &str, new: &str) -> bool {
         paragraphs.iter_mut().any(|paragraph| match paragraph {
-            Paragraph::Quote { children, .. } => in_paragraphs(children, old, new),
+            Paragraph::Quote { children } | Paragraph::Alert { children, .. } => {
+                in_paragraphs(children, old, new)
+            }
             Paragraph::OrderedList { entries } | Paragraph::UnorderedList { entries } => entries
                 .iter_mut()
                 .any(|entry| in_paragraphs(entry, old, new)),
@@ -718,13 +720,19 @@ fn mutate(paragraphs: &mut Vec<Paragraph>, label: usize, random: &mut dyn FnMut(
     let descend = random(4) > 0;
     let label_of = |name: &str| format!("{name} {label}");
     match &mut paragraphs[index] {
-        Paragraph::Quote { alert, children } if descend && !children.is_empty() => {
+        paragraph @ (Paragraph::Quote { .. } | Paragraph::Alert { .. })
+            if descend && !paragraph.children().is_empty() =>
+        {
             if random(3) == 0 {
+                let children = std::mem::take(paragraph.children_mut());
                 let mut kinds = AlertKind::ALL.into_iter();
-                *alert = kinds.nth(random(6));
+                let new = kinds.nth(random(6)).map(Paragraph::new_alert);
+                *paragraph = new
+                    .unwrap_or_else(Paragraph::new_quote)
+                    .with_children(children);
                 return;
             }
-            return mutate(children, label, random);
+            return mutate(paragraph.children_mut(), label, random);
         }
         Paragraph::OrderedList { entries } | Paragraph::UnorderedList { entries } if descend => {
             let entry = random(entries.len());
@@ -822,7 +830,9 @@ fn merge_texts(paragraphs: &[Paragraph]) -> Vec<Paragraph> {
             }
         }
         match paragraph {
-            Paragraph::Quote { children, .. } => *children = merge_texts(children),
+            Paragraph::Quote { children } | Paragraph::Alert { children, .. } => {
+                *children = merge_texts(children)
+            }
             Paragraph::OrderedList { entries } | Paragraph::UnorderedList { entries } => entries
                 .iter_mut()
                 .for_each(|entry| *entry = merge_texts(entry)),

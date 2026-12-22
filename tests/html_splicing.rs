@@ -31,7 +31,9 @@ fn replace(paragraphs: &mut [Paragraph], old: &str, new: &str) {
     }
     fn in_paragraphs(paragraphs: &mut [Paragraph], old: &str, new: &str) -> bool {
         paragraphs.iter_mut().any(|paragraph| match paragraph {
-            Paragraph::Quote { children, .. } => in_paragraphs(children, old, new),
+            Paragraph::Quote { children } | Paragraph::Alert { children, .. } => {
+                in_paragraphs(children, old, new)
+            }
             Paragraph::OrderedList { entries } | Paragraph::UnorderedList { entries } => entries
                 .iter_mut()
                 .any(|entry| in_paragraphs(entry, old, new)),

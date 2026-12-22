@@ -32,6 +32,8 @@ pub enum ParagraphType {
     Checklist,
     /// A block quote (`<blockquote>`).
     Quote,
+    /// An alert, such as a note or a warning. It is a `<blockquote>` in HTML, too.
+    Alert,
     /// A tabular data block (`<table>`).
     Table,
     /// A horizontal rule / thematic break (`<hr>`).
@@ -55,6 +57,7 @@ impl fmt::Display for ParagraphType {
             ParagraphType::UnorderedList => "Unordered List",
             ParagraphType::Checklist => "Checklist",
             ParagraphType::Quote => "Quote",
+            ParagraphType::Alert => "Alert",
             ParagraphType::Table => "Table",
             ParagraphType::HorizontalRule => "Horizontal Rule",
             ParagraphType::DefinitionList => "Definition List",
@@ -107,7 +110,7 @@ impl ParagraphType {
             ParagraphType::OrderedList => "ol",
             ParagraphType::UnorderedList => "ul",
             ParagraphType::Checklist => "ul",
-            ParagraphType::Quote => "blockquote",
+            ParagraphType::Quote | ParagraphType::Alert => "blockquote",
             ParagraphType::Table => "table",
             ParagraphType::HorizontalRule => "hr",
             ParagraphType::DefinitionList => "dl",
@@ -149,7 +152,7 @@ impl ParagraphType {
     }
 }
 
-/// What kind of alert a block quote is.
+/// The kinds of alerts.
 ///
 /// Alerts are written as `> [!NOTE]` in Markdown, and called admonitions in AsciiDoc.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -240,9 +243,9 @@ impl fmt::Display for AlertKind {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-/// A node in the document tree representing text, lists, headings, or quotes.
+/// A node in the document tree representing text, lists, headings, quotes, or alerts.
 ///
-/// Paragraphs can contain nested paragraphs (for quotes or nested lists), inline
+/// Paragraphs can contain nested paragraphs (for quotes, alerts, or nested lists), inline
 /// [`Span`](crate::Span) content, or list entries depending on their
 /// [`ParagraphType`]. Modeling paragraphs as an enum ensures only valid
 /// combinations of data are representable (e.g. lists always carry entries).
@@ -291,9 +294,10 @@ pub enum Paragraph {
     /// A checklist paragraph with checklist items.
     Checklist { items: Vec<ChecklistItem> },
     /// A block quote paragraph that contains nested paragraphs.
-    Quote {
-        /// What kind of alert this is, if it is one: a note, a warning, and so on.
-        alert: Option<AlertKind>,
+    Quote { children: Vec<Paragraph> },
+    /// An alert: a note, a warning, and so on. It contains nested paragraphs.
+    Alert {
+        kind: AlertKind,
         children: Vec<Paragraph>,
     },
     /// A table paragraph composed of rows of cells.
@@ -305,7 +309,7 @@ pub enum Paragraph {
 }
 
 impl Paragraph {
-    /// Creates a paragraph with the provided [`ParagraphType`].
+    /// Creates a paragraph with the provided [`ParagraphType`]. An alert is a note.
     pub fn new(paragraph_type: ParagraphType) -> Self {
         match paragraph_type {
             ParagraphType::Text => Self::new_text(),
@@ -320,6 +324,7 @@ impl Paragraph {
             ParagraphType::UnorderedList => Self::new_unordered_list(),
             ParagraphType::Checklist => Self::new_checklist(),
             ParagraphType::Quote => Self::new_quote(),
+            ParagraphType::Alert => Self::new_alert(AlertKind::Note),
             ParagraphType::Table => Self::new_table(),
             ParagraphType::HorizontalRule => Self::new_horizontal_rule(),
             ParagraphType::DefinitionList => Self::new_definition_list(),
@@ -417,22 +422,32 @@ impl Paragraph {
     /// Convenience constructor for [`ParagraphType::Quote`].
     pub fn new_quote() -> Self {
         Self::Quote {
-            alert: None,
             children: Vec::new(),
         }
     }
 
-    /// Creates a block quote that is an alert.
+    /// Convenience constructor for [`ParagraphType::Alert`].
     ///
     /// ```
     /// use tdoc::{AlertKind, Paragraph, ParagraphType};
     ///
     /// let alert = Paragraph::new_alert(AlertKind::Warning);
-    /// assert_eq!(alert.paragraph_type(), ParagraphType::Quote);
+    /// assert_eq!(alert.paragraph_type(), ParagraphType::Alert);
     /// assert_eq!(alert.alert(), Some(&AlertKind::Warning));
     /// ```
     pub fn new_alert(kind: AlertKind) -> Self {
-        Self::new_quote().with_alert(Some(kind))
+        Self::Alert {
+            kind,
+            children: Vec::new(),
+        }
+    }
+
+    /// An alert if there is a kind, or else a quote. Many formats write them alike.
+    pub(crate) fn quote_or_alert(kind: Option<AlertKind>, children: Vec<Paragraph>) -> Self {
+        match kind {
+            Some(kind) => Self::Alert { kind, children },
+            None => Self::Quote { children },
+        }
     }
 
     /// Convenience constructor for [`ParagraphType::Table`].
@@ -465,6 +480,7 @@ impl Paragraph {
             Paragraph::UnorderedList { .. } => ParagraphType::UnorderedList,
             Paragraph::Checklist { .. } => ParagraphType::Checklist,
             Paragraph::Quote { .. } => ParagraphType::Quote,
+            Paragraph::Alert { .. } => ParagraphType::Alert,
             Paragraph::Table { .. } => ParagraphType::Table,
             Paragraph::HorizontalRule => ParagraphType::HorizontalRule,
             Paragraph::DefinitionList { .. } => ParagraphType::DefinitionList,
@@ -549,23 +565,15 @@ impl Paragraph {
         }
     }
 
-    /// Returns what kind of alert a block quote is, if it is one.
+    /// Returns the kind of an alert, or `None` for everything else.
     pub fn alert(&self) -> Option<&AlertKind> {
         match self {
-            Paragraph::Quote { alert, .. } => alert.as_ref(),
+            Paragraph::Alert { kind, .. } => Some(kind),
             _ => None,
         }
     }
 
-    /// Turns a block quote into an alert, or back into a plain one.
-    pub fn with_alert(self, alert: Option<AlertKind>) -> Self {
-        match self {
-            Paragraph::Quote { children, .. } => Paragraph::Quote { alert, children },
-            _ => panic!("only block quotes can be alerts"),
-        }
-    }
-
-    /// The child paragraphs of a block quote. Those of an alert have its title in
+    /// The child paragraphs of a quote or alert. Those of an alert have its title in
     /// front of them, for formats that have no other way to show what it is.
     /// See [`AlertKind::title_in`] for what the metadata is needed for.
     pub fn children_with_alert_title(&self, metadata: Option<&Metadata>) -> Cow<'_, [Paragraph]> {
@@ -580,31 +588,32 @@ impl Paragraph {
         Cow::Owned(output)
     }
 
-    /// Returns the child paragraphs for quote nodes (or an empty slice).
+    /// Returns the child paragraphs of quotes and alerts (or an empty slice).
     pub fn children(&self) -> &[Paragraph] {
         match self {
-            Paragraph::Quote { children, .. } => children,
+            Paragraph::Quote { children } | Paragraph::Alert { children, .. } => children,
             _ => &[],
         }
     }
 
-    /// Returns mutable child paragraphs for quote nodes.
+    /// Returns mutable child paragraphs of quotes and alerts.
     pub fn children_mut(&mut self) -> &mut Vec<Paragraph> {
         match self {
-            Paragraph::Quote { children, .. } => children,
-            _ => panic!("only block quotes hold child paragraphs"),
+            Paragraph::Quote { children } | Paragraph::Alert { children, .. } => children,
+            _ => panic!("only quotes and alerts hold child paragraphs"),
         }
     }
 
     /// Replaces the paragraph's child paragraphs.
     pub fn with_children(self, children: Vec<Paragraph>) -> Self {
         match self {
-            Paragraph::Quote { alert, .. } => Paragraph::Quote { alert, children },
-            _ => panic!("only block quotes can hold child paragraphs"),
+            Paragraph::Quote { .. } => Paragraph::Quote { children },
+            Paragraph::Alert { kind, .. } => Paragraph::Alert { kind, children },
+            _ => panic!("only quotes and alerts can hold child paragraphs"),
         }
     }
 
-    /// Appends a child paragraph (used for quotes or nested structures).
+    /// Appends a child paragraph (used for quotes and alerts).
     pub fn add_child(&mut self, child: Paragraph) {
         self.children_mut().push(child);
     }
@@ -924,6 +933,7 @@ mod tests {
         assert!(ParagraphType::CodeBlock.is_leaf());
         assert!(!ParagraphType::OrderedList.is_leaf());
         assert!(!ParagraphType::Quote.is_leaf());
+        assert!(!ParagraphType::Alert.is_leaf());
     }
 
     #[test]

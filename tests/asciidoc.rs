@@ -75,7 +75,9 @@ fn normalize(paragraphs: &mut [Paragraph]) {
             Paragraph::OrderedList { entries } | Paragraph::UnorderedList { entries } => {
                 entries.iter_mut().for_each(|entry| normalize(entry))
             }
-            Paragraph::Quote { children, .. } => normalize(children),
+            Paragraph::Quote { children } | Paragraph::Alert { children, .. } => {
+                normalize(children)
+            }
             Paragraph::Checklist { items } => normalize_checklist(items),
             Paragraph::Table { rows } => rows
                 .iter_mut()

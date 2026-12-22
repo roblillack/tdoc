@@ -419,7 +419,9 @@ fn edit_text(paragraphs: &mut [Paragraph], needle: &str, new: &str) -> bool {
         children.any(|child| edit_item(child, needle, new))
     }
     paragraphs.iter_mut().any(|paragraph| match paragraph {
-        Paragraph::Quote { children, .. } => edit_text(children, needle, new),
+        Paragraph::Quote { children } | Paragraph::Alert { children, .. } => {
+            edit_text(children, needle, new)
+        }
         Paragraph::OrderedList { entries } | Paragraph::UnorderedList { entries } => entries
             .iter_mut()
             .any(|entry| edit_text(entry, needle, new)),
@@ -570,13 +572,19 @@ fn random_edits_inside_containers_survive_a_roundtrip() {
         let index = random(paragraphs.len());
         let descend = random(4) > 0;
         match &mut paragraphs[index] {
-            Paragraph::Quote { alert, children } if descend && !children.is_empty() => {
+            paragraph @ (Paragraph::Quote { .. } | Paragraph::Alert { .. })
+                if descend && !paragraph.children().is_empty() =>
+            {
                 if random(3) == 0 {
+                    let children = std::mem::take(paragraph.children_mut());
                     let mut kinds = AlertKind::ALL.into_iter();
-                    *alert = kinds.nth(random(6));
+                    let new = kinds.nth(random(6)).map(Paragraph::new_alert);
+                    *paragraph = new
+                        .unwrap_or_else(Paragraph::new_quote)
+                        .with_children(children);
                     return;
                 }
-                return mutate(children, label, random);
+                return mutate(paragraph.children_mut(), label, random);
             }
             Paragraph::OrderedList { entries } | Paragraph::UnorderedList { entries }
                 if descend && !entries.is_empty() =>

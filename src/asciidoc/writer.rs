@@ -178,15 +178,15 @@ pub(super) fn write_block(output: &mut String, paragraph: &Paragraph, context: C
         }
         Paragraph::Checklist { items } => write_checklist(output, items, context.bullets + 1),
         Paragraph::DefinitionList { items } => write_definition_list(output, items, context),
-        Paragraph::Quote { alert, children } => {
+        Paragraph::Quote { .. } | Paragraph::Alert { .. } => {
             // There are no other kinds of admonitions than these.
-            let admonition = alert
-                .as_ref()
+            let admonition = paragraph
+                .alert()
                 .filter(|alert| AlertKind::ALL.contains(alert));
             let children = match admonition {
                 Some(alert) => {
                     output.push_str(&format!("[{}]\n", alert.name()));
-                    Cow::Borrowed(children.as_slice())
+                    Cow::Borrowed(paragraph.children())
                 }
                 None => paragraph.children_with_alert_title(None),
             };

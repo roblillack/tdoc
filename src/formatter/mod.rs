@@ -470,7 +470,7 @@ impl<W: Write> Formatter<W> {
             ParagraphType::CodeBlock => {
                 self.write_code_block_paragraph(paragraph.content(), prefix, continuation_prefix)?;
             }
-            ParagraphType::Quote if paragraph.alert().is_some() => {
+            ParagraphType::Alert => {
                 self.write_alert(paragraph, prefix, continuation_prefix)?;
             }
             ParagraphType::Quote => {

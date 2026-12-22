@@ -37,7 +37,11 @@ fn alert(kind: AlertKind, children: Vec<Paragraph>) -> Paragraph {
 }
 
 fn set_alert(paragraph: &mut Paragraph, kind: Option<AlertKind>) {
-    *paragraph = paragraph.clone().with_alert(kind);
+    let children = paragraph.children().to_vec();
+    *paragraph = match kind {
+        Some(kind) => alert(kind, children),
+        None => Paragraph::new_quote().with_children(children),
+    };
 }
 
 #[test]

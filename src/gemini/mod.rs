@@ -288,7 +288,7 @@ fn write_paragraph<W: Write>(
             write_spans_plain(writer, content)?;
             writeln!(writer, "```")?;
         }
-        Paragraph::Quote { .. } => {
+        Paragraph::Quote { .. } | Paragraph::Alert { .. } => {
             for child in paragraph.children_with_alert_title(metadata).iter() {
                 write_quoted_paragraph(writer, child, metadata)?;
             }
@@ -393,7 +393,7 @@ fn write_quoted_paragraph<W: Write>(
                 writeln!(writer, "> {}", line)?;
             }
         }
-        Paragraph::Quote { .. } => {
+        Paragraph::Quote { .. } | Paragraph::Alert { .. } => {
             for child in paragraph.children_with_alert_title(metadata).iter() {
                 write_quoted_paragraph(writer, child, metadata)?;
             }
@@ -449,7 +449,7 @@ fn write_indented_plain<W: Write>(
         | Paragraph::CodeBlock { content, .. } => {
             write_indented_lines(writer, indent, &spans_to_plain(content))?;
         }
-        Paragraph::Quote { .. } => {
+        Paragraph::Quote { .. } | Paragraph::Alert { .. } => {
             for child in paragraph.children_with_alert_title(metadata).iter() {
                 write_indented_plain(writer, child, indent, metadata)?;
             }

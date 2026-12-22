@@ -1330,7 +1330,7 @@ struct ParagraphBuilder {
     paragraph_type: ParagraphType,
     /// The language of a code block.
     language: Option<String>,
-    /// What kind of alert a quote is.
+    /// The kind of the alert, if it is one. Its type is that of a quote.
     alert: Option<AlertKind>,
     children: Vec<ParagraphNode>,
     content: Vec<Span>,
@@ -1508,7 +1508,9 @@ impl ParagraphBuilder {
             Paragraph::new_checklist().with_checklist_items(checklist_items)
         } else {
             match borrowed.paragraph_type {
-                ParagraphType::Quote => block.inner = Inner::Blocks(child_blocks),
+                ParagraphType::Quote | ParagraphType::Alert => {
+                    block.inner = Inner::Blocks(child_blocks)
+                }
                 ParagraphType::OrderedList | ParagraphType::UnorderedList => {
                     block.inner = Inner::Items(items);
                 }
@@ -1537,9 +1539,9 @@ impl ParagraphBuilder {
                 ParagraphType::CodeBlock => Paragraph::new_code_block()
                     .with_language(borrowed.language.as_deref())
                     .with_content(borrowed.content.clone()),
-                ParagraphType::Quote => Paragraph::new_quote()
-                    .with_alert(borrowed.alert.clone())
-                    .with_children(children),
+                ParagraphType::Quote | ParagraphType::Alert => {
+                    Paragraph::quote_or_alert(borrowed.alert.clone(), children)
+                }
                 ParagraphType::OrderedList => Paragraph::new_ordered_list().with_entries(entries),
                 ParagraphType::UnorderedList => {
                     Paragraph::new_unordered_list().with_entries(entries)
@@ -1884,9 +1886,8 @@ fn paragraph_has_meaningful_content(paragraph: &Paragraph) -> bool {
         | Paragraph::CodeBlock { content, .. } => {
             content.iter().any(|span| !span.is_content_empty())
         }
-        Paragraph::Quote { alert, children } => {
-            alert.is_some() || children.iter().any(paragraph_has_meaningful_content)
-        }
+        Paragraph::Quote { children } => children.iter().any(paragraph_has_meaningful_content),
+        Paragraph::Alert { .. } => true,
         Paragraph::OrderedList { entries } | Paragraph::UnorderedList { entries } => entries
             .iter()
             .any(|nested| list_entry_has_meaningful_content(nested)),

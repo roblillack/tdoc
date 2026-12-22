@@ -12,10 +12,10 @@ use super::writer::{
 };
 use crate::metadata::Metadata;
 use crate::source::{
-    checklist_similarity, entry_similarity, group, is_empty, join_items, line_break, plain_text,
-    plan, similarity, splice_blocks, text_similarity, with_line_breaks, Container, ContainerKind,
-    Inner, Op, SourceBlock, SourceCell, SourceDefinition, SourceDocument, SourceItem, SourceRow,
-    Syntax,
+    checklist_similarity, entry_similarity, group, is_alike, is_empty, join_items, line_break,
+    plain_text, plan, similarity, splice_blocks, text_similarity, with_line_breaks, Container,
+    ContainerKind, Inner, Op, SourceBlock, SourceCell, SourceDefinition, SourceDocument,
+    SourceItem, SourceRow, Syntax,
 };
 use crate::{
     ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, Span, TableCell, TableRow,
@@ -288,18 +288,13 @@ impl Syntax for AsciidocSyntax {
         old: &Paragraph,
         new: &Paragraph,
     ) -> io::Result<Option<String>> {
+        let is_same_kind = old.alert() == new.alert();
         match (&block.inner, old, new) {
             (
                 Inner::Blocks(blocks),
-                Paragraph::Quote {
-                    alert: old_alert,
-                    children: old,
-                },
-                Paragraph::Quote {
-                    alert: new_alert,
-                    children: new,
-                },
-            ) if old_alert == new_alert => self.splice_quote(source, block, blocks, old, new),
+                Paragraph::Quote { children: old } | Paragraph::Alert { children: old, .. },
+                Paragraph::Quote { children: new } | Paragraph::Alert { children: new, .. },
+            ) if is_same_kind => self.splice_quote(source, block, blocks, old, new),
             (
                 Inner::Items(items),
                 Paragraph::UnorderedList { entries: old },
@@ -490,7 +485,7 @@ fn splice_text(
             _ => None,
         };
         let line = render_line(new.content());
-        if old.paragraph_type() == new.paragraph_type() {
+        if is_alike(old, new) {
             return Some(format!("{attributes}{marker}{line}{end}"));
         }
         // The level can be relative to an offset.
@@ -499,7 +494,7 @@ fn splice_text(
         let marker = marker[..1].repeat(usize::try_from(length).ok()?);
         return Some(format!("{attributes}{marker} {line}"));
     }
-    if old.paragraph_type() != new.paragraph_type() {
+    if !is_alike(old, new) {
         return None;
     }
     let new = text(render_text(new.content()));

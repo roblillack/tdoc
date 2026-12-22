@@ -485,7 +485,7 @@ impl MarkdownBuilder {
                         }
                     }
                     Some(BlockContext::Quote { alert, children }) => {
-                        let paragraph = Paragraph::Quote { alert, children };
+                        let paragraph = Paragraph::quote_or_alert(alert, children);
                         self.add_paragraph_to_parent(paragraph);
                     }
                     Some(BlockContext::Table {
@@ -868,7 +868,7 @@ impl MarkdownBuilder {
             TagEnd::BlockQuote(_) => {
                 self.close_open_paragraphs();
                 if let Some(BlockContext::Quote { alert, children }) = self.stack.pop() {
-                    let paragraph = Paragraph::Quote { alert, children };
+                    let paragraph = Paragraph::quote_or_alert(alert, children);
                     self.add_paragraph_to_parent(paragraph);
                 }
             }
@@ -1892,7 +1892,8 @@ fn write_paragraph<W: Write>(
         Paragraph::Header6 { content } => {
             write_heading(writer, prefix, "######", content)?;
         }
-        Paragraph::Quote { alert, children } => {
+        Paragraph::Quote { .. } | Paragraph::Alert { .. } => {
+            let (alert, children) = (paragraph.alert(), paragraph.children());
             let quote_prefix = format!("{}> ", prefix);
             let quote_continuation = format!("{}> ", continuation_prefix);
 
@@ -1982,7 +1983,7 @@ fn can_follow_alert_marker(paragraph: &Paragraph, source: &str) -> bool {
                 && !line.starts_with("[^")
         }
         Paragraph::CodeBlock { .. } => line.starts_with("```") || line.starts_with("~~~"),
-        Paragraph::Quote { .. } => line.starts_with('>'),
+        Paragraph::Quote { .. } | Paragraph::Alert { .. } => line.starts_with('>'),
         Paragraph::OrderedList { .. } => line.starts_with("1. ") || line.starts_with("1) "),
         Paragraph::UnorderedList { .. } | Paragraph::Checklist { .. } => ["- ", "* ", "+ "]
             .iter()

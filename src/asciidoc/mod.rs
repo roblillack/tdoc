@@ -453,8 +453,7 @@ fn convert_admonition(admonition: &AdmonitionBlock<'_>, output: &Output) -> (Par
         nested.finish()
     };
     let alert = AlertKind::from_name(admonition.variant().style());
-    let paragraph = Paragraph::new_quote().with_alert(alert);
-    (paragraph.with_children(children), inner)
+    (Paragraph::quote_or_alert(alert, children), inner)
 }
 
 fn convert_quote(quote: &QuoteBlock<'_>, output: &Output) -> (Paragraph, Inner) {
@@ -865,7 +864,7 @@ fn flatten_paragraphs(
             | Paragraph::Header5 { content }
             | Paragraph::Header6 { content }
             | Paragraph::CodeBlock { content, .. } => push_line(content),
-            Paragraph::Quote { .. } => {
+            Paragraph::Quote { .. } | Paragraph::Alert { .. } => {
                 let mut spans = Vec::new();
                 let children = paragraph.children_with_alert_title(metadata).into_owned();
                 flatten_paragraphs(children, metadata, &mut spans);
