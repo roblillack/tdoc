@@ -1,15 +1,18 @@
 //! Convert between Markdown text and FTML [`Document`](crate::Document) trees.
 
 use crate::metadata;
-use crate::source::{self, SourceBlock, SourceDocument, Syntax};
+use crate::source::{self, Inner, SourceBlock, SourceDocument, SourceItem};
 use crate::{
     ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, ParagraphType, Span,
     TableCell, TableRow,
 };
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::borrow::Cow;
 use std::io::{Read, Write};
 use std::ops::Range;
+
+mod splice;
+use splice::MarkdownSyntax;
 
 /// Parses Markdown into a [`Document`], including YAML metadata (frontmatter) if present.
 ///
@@ -59,8 +62,7 @@ pub fn parse_with_source<R: Read>(mut reader: R) -> crate::Result<SourceDocument
     let (mut doc, mut blocks) = build_document(content);
     doc.metadata = metadata;
     for block in &mut blocks {
-        block.range.start += content_start;
-        block.range.end += content_start;
+        block.shift(content_start);
     }
     Ok(SourceDocument::new(input, content_start, doc, blocks))
 }
@@ -98,42 +100,249 @@ fn parser_options() -> Options {
 /// Also returns which part of `content` the top-level paragraphs came from.
 fn build_document(content: &str) -> (Document, Vec<SourceBlock>) {
     let mut builder = MarkdownBuilder::new();
-    let mut blocks = Vec::new();
-
-    // End offset (into `content`) of the source text covered so far. This marks
-    // where the previous block's content stops so we can count the blank lines
-    // that follow it.
-    let mut last_content_end = 0usize;
-    // Number of pulldown-cmark blocks that are open, as well as the number of
-    // paragraphs there were when the outermost one was opened and its offset.
-    let mut depth = 0usize;
-    let mut paragraphs_before = 0usize;
-    let mut outermost_start = 0usize;
-
+    let mut tracker = SourceTracker::new(content);
     for (event, range) in Parser::new_ext(content, parser_options()).into_offset_iter() {
-        let is_start = matches!(event, Event::Start(_));
-        let is_end = matches!(event, Event::End(_));
+        tracker.handle_event(&mut builder, event, range);
+    }
+    let blocks = tracker.finish();
+    (builder.finish(), blocks)
+}
 
-        // Only top-level boundaries matter: no block is open, so this event
-        // starts one, or is one in itself. `last_content_end > 0` skips leading
-        // blank lines (which have no preceding block to separate from and whose
-        // spacing the writer does not preserve).
-        if depth == 0 && !is_end {
-            if last_content_end > 0 {
-                for at in empty_paragraphs(content, last_content_end..range.start) {
-                    let index = builder.paragraph_count();
+/// Passes events on to a [`MarkdownBuilder`] and keeps track of which part of
+/// the source the paragraphs it builds come from.
+struct SourceTracker<'a> {
+    content: &'a str,
+    /// The document, and the quotes, lists and list items that are open in it.
+    frames: Vec<Frame>,
+    /// Number of open pulldown-cmark tags that are not in `frames`.
+    opaque: usize,
+    /// End offset (into `content`) of the source text covered so far. This marks
+    /// where the previous block's content stops so we can count the blank lines
+    /// that follow it.
+    content_end: usize,
+}
+
+struct Frame {
+    /// Index of the container in the stack of the builder.
+    context: usize,
+    start: usize,
+    /// Number of paragraphs that have been assigned to a block.
+    paragraphs: usize,
+    /// Start of the current block.
+    block_start: Option<usize>,
+    blocks: Vec<SourceBlock>,
+    /// The items, if this is a list.
+    items: Vec<SourceItem>,
+    checkbox: Option<Range<usize>>,
+    /// Whether the content can't be taken apart.
+    opaque: bool,
+}
+
+impl Frame {
+    fn new(context: usize, start: usize) -> Self {
+        Self {
+            context,
+            start,
+            paragraphs: 0,
+            block_start: None,
+            blocks: Vec::new(),
+            items: Vec::new(),
+            checkbox: None,
+            opaque: false,
+        }
+    }
+}
+
+impl<'a> SourceTracker<'a> {
+    fn new(content: &'a str) -> Self {
+        Self {
+            content,
+            frames: vec![Frame::new(0, 0)],
+            opaque: 0,
+            content_end: 0,
+        }
+    }
+
+    fn finish(mut self) -> Vec<SourceBlock> {
+        std::mem::take(&mut self.frames[0].blocks)
+    }
+
+    fn handle_event(&mut self, builder: &mut MarkdownBuilder, event: Event, range: Range<usize>) {
+        if self.opaque == 0 {
+            match &event {
+                Event::Start(Tag::Item) => {
+                    let indentation = leading_whitespace(&self.content[range.clone()]);
+                    let start = range.start + indentation;
+                    self.cover(&event, start..range.end);
+                    builder.handle_event(event);
+                    self.frames.push(Frame::new(builder.stack.len() - 1, start));
+                    return;
+                }
+                Event::Start(Tag::BlockQuote(_) | Tag::List(_)) => {
+                    self.start_block(builder, &event, range.start);
+                    builder.handle_event(event);
+                    let start = range.start;
+                    self.frames.push(Frame::new(builder.stack.len() - 1, start));
+                    return;
+                }
+                Event::End(TagEnd::Item | TagEnd::BlockQuote(_) | TagEnd::List(_)) => {
+                    self.end_container(builder, event, range);
+                    return;
+                }
+                Event::End(_) => {}
+                _ => self.start_block(builder, &event, range.start),
+            }
+        }
+
+        self.cover(&event, range.clone());
+        if let (Event::TaskListMarker(_), 0 | 1) = (&event, self.opaque) {
+            let frame = self.frame();
+            if frame.blocks.is_empty() {
+                frame.checkbox = Some(range);
+            }
+        }
+        match &event {
+            Event::Start(_) => self.opaque += 1,
+            Event::End(_) => self.opaque -= 1,
+            _ => {}
+        }
+        builder.handle_event(event);
+        if self.opaque == 0 {
+            if self.frames.len() == 1 {
+                // Raw HTML opens a paragraph that nothing else closes.
+                builder.close_open_paragraphs();
+            }
+            self.end_block(builder, Inner::Opaque);
+        }
+    }
+
+    fn frame(&mut self) -> &mut Frame {
+        self.frames.last_mut().expect("the document is always open")
+    }
+
+    /// Notes that something starts that is, or is a part of, a block in the
+    /// innermost container.
+    fn start_block(&mut self, builder: &mut MarkdownBuilder, event: &Event, mut start: usize) {
+        if matches!(
+            event,
+            Event::Rule
+                | Event::Start(
+                    Tag::Paragraph
+                        | Tag::Heading { .. }
+                        | Tag::CodeBlock(_)
+                        | Tag::HtmlBlock
+                        | Tag::FootnoteDefinition(_)
+                        | Tag::BlockQuote(_)
+                        | Tag::List(_)
+                        | Tag::Table(_)
+                        | Tag::DefinitionList
+                )
+        ) {
+            // Every block ends the text of a tight list item, which has no tag.
+            builder.close_open_paragraphs();
+            self.end_block(builder, Inner::Opaque);
+        }
+        if self.frames.len() == 1 {
+            // Leading blank lines have no preceding block to separate from, and
+            // the writer does not preserve them.
+            if self.content_end > 0 {
+                for at in empty_paragraphs(self.content, self.content_end..start) {
                     builder.push_empty_paragraph();
-                    blocks.push(SourceBlock {
-                        range: at..at,
-                        paragraphs: index..index + 1,
-                    });
+                    self.frame().block_start = Some(at);
+                    self.push_block(builder, at, Inner::Opaque);
                 }
             }
-            paragraphs_before = builder.paragraph_count();
-            outermost_start = range.start;
+        } else if matches!(event, Event::Start(Tag::CodeBlock(CodeBlockKind::Indented))) {
+            // The indentation that makes it code belongs to the block, but is
+            // not a part of the range.
+            match self.unindented(start) {
+                Some(line) => start = line,
+                None => self.frame().opaque = true,
+            }
         }
-        let source = &content[range.clone()];
-        let covered = match &event {
+        self.frame().block_start.get_or_insert(start);
+    }
+
+    /// Where the line of an indented block at `position` would start if it had the
+    /// same indentation as the first block of its container.
+    fn unindented(&mut self, position: usize) -> Option<usize> {
+        let content = self.content;
+        let first = self.frame().blocks.first()?.range.start;
+        let line_start = content[..position].rfind('\n').map_or(0, |at| at + 1);
+        let start = line_start + source::line_prefix(content, first).len();
+        let indentation = content.get(start..position)?;
+        (!content[line_start..start].contains('\t') && indentation.trim().is_empty())
+            .then_some(start)
+    }
+
+    /// Creates a block if the builder has added paragraphs to the innermost
+    /// container.
+    fn end_block(&mut self, builder: &MarkdownBuilder, inner: Inner) {
+        let end = self.content_end;
+        let frame = self.frame();
+        if builder.paragraph_count(frame.context) > frame.paragraphs {
+            self.push_block(builder, end, inner);
+        } else if builder.stack.len() == frame.context + 1 {
+            // This was something without a representation, such as a comment.
+            frame.block_start = None;
+        }
+    }
+
+    fn push_block(&mut self, builder: &MarkdownBuilder, end: usize, inner: Inner) {
+        let content = self.content;
+        let is_document = self.frames.len() == 1;
+        let frame = self.frame();
+        let mut start = frame.block_start.take().unwrap_or(end);
+        if is_document {
+            start = block_start(content, start);
+        }
+        let paragraphs = frame.paragraphs..builder.paragraph_count(frame.context);
+        frame.paragraphs = paragraphs.end;
+        frame.blocks.push(SourceBlock {
+            range: start..end.max(start),
+            inner: if paragraphs.len() == 1 {
+                inner
+            } else {
+                Inner::Opaque
+            },
+            paragraphs,
+        });
+    }
+
+    fn end_container(&mut self, builder: &mut MarkdownBuilder, event: Event, range: Range<usize>) {
+        builder.close_open_paragraphs();
+        if !matches!(event, Event::End(TagEnd::List(_))) {
+            self.end_block(builder, Inner::Opaque);
+        }
+        self.cover(&event, range);
+        let is_item = matches!(event, Event::End(TagEnd::Item));
+        let is_list = matches!(event, Event::End(TagEnd::List(_)));
+        builder.handle_event(event);
+
+        let end = self.content_end;
+        let Some(mut frame) = self.frames.pop() else {
+            return;
+        };
+        if frame.opaque {
+            frame.blocks.clear();
+        }
+        if is_item {
+            self.frame().items.push(SourceItem {
+                range: frame.start..end.max(frame.start),
+                checkbox: frame.checkbox,
+                blocks: frame.blocks,
+            });
+        } else if is_list {
+            self.end_block(builder, Inner::Items(frame.items));
+        } else {
+            self.end_block(builder, Inner::Blocks(frame.blocks));
+        }
+    }
+
+    /// Moves the end of the covered source text.
+    fn cover(&mut self, event: &Event, range: Range<usize>) {
+        let source = &self.content[range.clone()];
+        let covered = match event {
             // A list can end in an item that holds nothing but its marker.
             Event::Start(Tag::Item) => source.find(char::is_whitespace).unwrap_or(source.len()),
             Event::Start(_) => 0,
@@ -146,32 +355,23 @@ fn build_document(content: &str) -> (Document, Vec<SourceBlock>) {
                 | TagEnd::DefinitionListTitle
                 | TagEnd::DefinitionListDefinition,
             ) => 0,
+            // The range of a collapsed reference link lacks the brackets at its end.
+            Event::End(TagEnd::Link | TagEnd::Image)
+                if self.content[range.end..].starts_with("[]") && source.ends_with(']') =>
+            {
+                source.len() + 2
+            }
             // Other end events count as well: a block may hold nothing that
             // emits a content event, such as an image without alt text. Ranges
             // can reach into the blank lines that follow, which are not content.
             _ => source.trim_end().len(),
         };
-        last_content_end = last_content_end.max(range.start + covered);
-
-        depth += usize::from(is_start);
-        depth -= usize::from(is_end);
-        builder.handle_event(event);
-
-        if depth == 0 {
-            // Raw HTML opens a paragraph that nothing else closes.
-            builder.close_open_paragraphs();
-            let paragraphs = paragraphs_before..builder.paragraph_count();
-            if !paragraphs.is_empty() {
-                let start = block_start(content, outermost_start);
-                blocks.push(SourceBlock {
-                    range: start..start.max(last_content_end),
-                    paragraphs,
-                });
-            }
-        }
+        self.content_end = self.content_end.max(range.start + covered);
     }
+}
 
-    (builder.finish(), blocks)
+fn leading_whitespace(text: &str) -> usize {
+    text.len() - text.trim_start().len()
 }
 
 /// Where a top-level block starts, including the indentation of its first line.
@@ -219,6 +419,9 @@ fn empty_paragraphs(content: &str, gap: Range<usize>) -> Vec<usize> {
 struct MarkdownBuilder {
     stack: Vec<BlockContext>,
     in_html_comment: bool,
+    /// Whether a footnote definition is open. It is a single paragraph that takes
+    /// in all blocks of the footnote.
+    in_footnote: bool,
 }
 
 impl MarkdownBuilder {
@@ -228,6 +431,7 @@ impl MarkdownBuilder {
                 paragraphs: Vec::new(),
             }],
             in_html_comment: false,
+            in_footnote: false,
         }
     }
 
@@ -345,6 +549,16 @@ impl MarkdownBuilder {
     }
 
     fn handle_start_tag(&mut self, tag: Tag<'_>) {
+        if !self.in_footnote
+            && matches!(
+                tag,
+                Tag::Paragraph | Tag::Heading { .. } | Tag::CodeBlock(_) | Tag::HtmlBlock
+            )
+        {
+            // The text of a tight list item is not enclosed in tags, and neither
+            // is raw HTML. Both end where another block starts.
+            self.close_open_paragraphs();
+        }
         match tag {
             Tag::Paragraph => {
                 self.start_paragraph(ParagraphType::Text);
@@ -404,6 +618,8 @@ impl MarkdownBuilder {
                 self.start_paragraph(ParagraphType::CodeBlock);
             }
             Tag::FootnoteDefinition(name) => {
+                self.close_open_paragraphs();
+                self.in_footnote = true;
                 let paragraph = self.start_paragraph(ParagraphType::Text);
                 paragraph.push_text(&format!("[^{}]: ", name));
             }
@@ -501,6 +717,7 @@ impl MarkdownBuilder {
                 self.finish_paragraph();
             }
             TagEnd::FootnoteDefinition => {
+                self.in_footnote = false;
                 self.finish_paragraph();
             }
             TagEnd::TableCell => {
@@ -806,10 +1023,12 @@ impl MarkdownBuilder {
         }
     }
 
-    /// Number of finished top-level paragraphs.
-    fn paragraph_count(&self) -> usize {
-        match self.stack.first() {
-            Some(BlockContext::Document { paragraphs }) => paragraphs.len(),
+    /// Number of finished paragraphs in the container at the given level.
+    fn paragraph_count(&self, level: usize) -> usize {
+        match self.stack.get(level) {
+            Some(BlockContext::Document { paragraphs })
+            | Some(BlockContext::ListItem { paragraphs, .. }) => paragraphs.len(),
+            Some(BlockContext::Quote { children }) => children.len(),
             _ => 0,
         }
     }
@@ -1252,9 +1471,10 @@ pub fn write<W: Write>(writer: &mut W, document: &Document) -> std::io::Result<(
 }
 
 /// Writes `document`, an edited copy of `original.document()`, by copying the
-/// source text of everything that is unchanged. Only new and edited top-level
-/// paragraphs are written anew, so markup that has no place in the document
-/// model survives as long as nobody touches the paragraph it belongs to.
+/// source text of everything that is unchanged. Only new and edited paragraphs are
+/// written anew, so markup that has no place in the document model survives as
+/// long as nobody touches the paragraph it belongs to. In lists and quotes, this
+/// goes for each of the paragraphs inside.
 ///
 /// # Examples
 ///
@@ -1290,76 +1510,15 @@ pub fn write_spliced<W: Write>(
         writer.write_all(original.preamble().as_bytes())?;
     } else if let Some(meta) = &document.metadata {
         let yaml = metadata::serialize(meta).map_err(std::io::Error::other)?;
-        writer.write_all(yaml.replace('\n', original.line_break()).as_bytes())?;
+        writer.write_all(
+            yaml.replace('\n', source::line_break(original.source()))
+                .as_bytes(),
+        )?;
         if original.preamble().is_empty() {
-            writer.write_all(original.line_break().as_bytes())?;
+            writer.write_all(source::line_break(original.source()).as_bytes())?;
         }
     }
     writer.write_all(content.as_bytes())
-}
-
-struct MarkdownSyntax;
-
-impl Syntax for MarkdownSyntax {
-    fn render(&self, paragraph: &Paragraph) -> std::io::Result<String> {
-        let mut output = Vec::new();
-        write_paragraph(&mut output, paragraph, "", "")?;
-        String::from_utf8(output).map_err(std::io::Error::other)
-    }
-
-    fn needs_blank_line(
-        &self,
-        (previous, _): (&Paragraph, &str),
-        (_, next_source): (&Paragraph, &str),
-    ) -> bool {
-        let ends_itself = matches!(
-            previous,
-            Paragraph::Header1 { .. }
-                | Paragraph::Header2 { .. }
-                | Paragraph::Header3 { .. }
-                | Paragraph::CodeBlock { .. }
-                | Paragraph::HorizontalRule
-        );
-        // Lists and quotes that would continue one above are told apart by
-        // `separator`, or can't have been directly below it to begin with.
-        let interrupts_text = [
-            "#", "```", "~~~", "***", "___", "- ", "* ", "+ ", "1. ", "1) ", ">",
-        ]
-        .iter()
-        .any(|marker| next_source.starts_with(marker));
-        !ends_itself && !interrupts_text
-    }
-
-    fn separator(
-        &self,
-        (previous, previous_source): (&Paragraph, &str),
-        (next, next_source): (&Paragraph, &str),
-    ) -> Option<&'static str> {
-        // An indented block below a list belongs to the last item.
-        let continues_item = next_source.starts_with([' ', '\t'])
-            && (is_list(previous) || matches!(previous, Paragraph::DefinitionList { .. }));
-        // Two lists with the same kind of marker are one list.
-        let continues_list = is_list(previous)
-            && is_list(next)
-            && list_marker(previous_source) == list_marker(next_source);
-        (continues_item || continues_list || needs_block_separator(previous, next))
-            .then_some("<!-- -->")
-    }
-}
-
-fn is_list(paragraph: &Paragraph) -> bool {
-    matches!(
-        paragraph,
-        Paragraph::OrderedList { .. }
-            | Paragraph::UnorderedList { .. }
-            | Paragraph::Checklist { .. }
-    )
-}
-
-/// The character that tells the lists of different kinds apart: `-`, `*` or `+`
-/// for bullet lists, and `.` or `)` for ordered ones.
-fn list_marker(source: &str) -> Option<char> {
-    source.trim_start().chars().find(|ch| !ch.is_ascii_digit())
 }
 
 fn write_paragraphs<W: Write>(
