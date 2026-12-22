@@ -1,0 +1,185 @@
+<h1>Lists, nested in every way</h1>
+
+<p><b>Different markers</b></p>
+
+<ul>
+  <li>
+    <p>First level, wrapped without an indentation</p>
+    <ul>
+      <li>
+        <p>Second level</p>
+        <ul>
+          <li>
+            <p>Third level</p>
+            <ul>
+              <li>
+                <p>Another marker nests even deeper</p>
+              </li>
+            </ul>
+          </li>
+        </ul>
+      </li>
+    </ul>
+  </li>
+
+  <li>
+    <p>Back on the first level</p>
+  </li>
+</ul>
+
+<p><b>Ordered lists</b></p>
+
+<ol>
+  <li>
+    <p>One</p>
+    <ol>
+      <li>
+        <p>One, a</p>
+      </li>
+
+      <li>
+        <p>One, b</p>
+        <ol>
+          <li>
+            <p>Deeper</p>
+          </li>
+        </ol>
+      </li>
+    </ol>
+  </li>
+
+  <li>
+    <p>Two</p>
+    <ul>
+      <li>
+        <p>Bullets in an ordered item</p>
+        <ul>
+          <li>
+            <p>and more of them</p>
+          </li>
+        </ul>
+      </li>
+    </ul>
+  </li>
+
+  <li>
+    <p>Three</p>
+  </li>
+</ol>
+
+<ol>
+  <li>
+    <p>A separate list, thanks to the comment above</p>
+  </li>
+</ol>
+
+<p><b>Attached blocks</b></p>
+
+<ul>
+  <li>
+    <p>A paragraph follows</p>
+    <p>The attached paragraph.</p>
+  </li>
+
+  <li>
+    <p>Code follows</p>
+    <pre>
+fn main() {
+    println!("* not an item");
+}
+</pre>
+    <p>And another paragraph.</p>
+  </li>
+
+  <li>
+    <p>A list and a quote follow</p>
+    <ul>
+      <li>
+        <p>Nested</p>
+        <p>Attached to the nested item.</p>
+      </li>
+    </ul>
+    <blockquote>
+      <p>Attached to the item around it.</p>
+
+      <ul>
+        <li>
+          <p>A list inside of the quote</p>
+        </li>
+      </ul>
+    </blockquote>
+  </li>
+
+  <li>
+    <p>An open block follows</p>
+    <p>First paragraph.</p>
+    <ol>
+      <li>
+        <p>A list of its own</p>
+      </li>
+
+      <li>
+        <p>with two items</p>
+      </li>
+    </ol>
+    <p>Last paragraph.</p>
+  </li>
+</ul>
+
+<p><b>Tasks</b></p>
+
+<ul>
+  <li><input type="checkbox" /> To do</li>
+  <li>
+    <input type="checkbox" checked /> Done
+    <ul>
+      <li><input type="checkbox" checked /> A nested one that’s done</li>
+      <li><input type="checkbox" /> A nested one that isn’t</li>
+    </ul>
+  </li>
+  <li><input type="checkbox" /> Another one</li>
+</ul>
+
+<p><b>Definitions</b></p>
+
+<dl>
+  <dt>CPU</dt>
+  <dd>The brain of the computer.</dd>
+  <dt>RAM</dt>
+  <dd>Forgets everything when it is turned off.</dd>
+  <dt>Storage</dt>
+  <dd>
+    <ul>
+      <li>
+        <p>Hard disk</p>
+      </li>
+
+      <li>
+        <p>Solid state drive</p>
+        <p>Attached to the last item.</p>
+      </li>
+    </ul>
+  </dd>
+  <dt>Term one</dt>
+  <dt>Term two</dt>
+  <dd>Two terms share this definition.</dd>
+  <dt>Outer</dt>
+  <dd>
+    <p>Has definitions inside.</p>
+
+    <dl>
+      <dt>Inner one</dt>
+      <dd>First</dd>
+      <dt>Inner two</dt>
+      <dd>
+        <p>Second</p>
+
+        <blockquote>
+          <p><b>Note</b></p>
+
+          <p>A note inside of the inner definition.</p>
+        </blockquote>
+      </dd>
+    </dl>
+  </dd>
+</dl>

@@ -1,0 +1,283 @@
+<h1>asciidoctor(1)</h1>
+
+<h2>Name</h2>
+
+<p>
+  asciidoctor - converts AsciiDoc source files to HTML, DocBook, and other
+  formats
+</p>
+
+<h2>Synopsis</h2>
+
+<p><b>asciidoctor</b> [<i>OPTION</i>]… <i>FILE</i>…</p>
+
+<h2>Description</h2>
+
+<p>
+  The asciidoctor(1) command converts the AsciiDoc source file(s) <i>FILE</i> to HTML5, DocBook 5, man(ual) page, and other custom output formats.
+</p>
+
+<p>
+  If <i>FILE</i> is <i>-</i> then the AsciiDoc source is read from standard input.
+</p>
+
+<h2>Options</h2>
+
+<h3>Security Settings</h3>
+
+<dl>
+  <dt><b>-B, --base-dir</b>=<i>DIR</i></dt>
+  <dd>
+    Base directory containing the document and resources. Defaults to the
+    directory containing the source file or, if the source is read from a
+    stream, the working directory. When combined with the safe mode setting,
+    can be used to chroot the execution of the program.
+  </dd>
+  <dt><b>-S, --safe-mode</b>=<i>SAFE_MODE</i></dt>
+  <dd>
+    Set safe mode level: <i>unsafe</i>, <i>safe</i>, <i>server</i>, or <i>secure</i>. Disables potentially dangerous macros in source files, such as <code>include::[]</code>. If not set, the safe mode level defaults to <i>unsafe</i> when Asciidoctor is invoked using this script.
+  </dd>
+  <dt><b>--safe</b></dt>
+  <dd>
+    Set safe mode level to <i>safe</i>. Enables include directives, but prevents access to ancestor paths of
+    source file. Provided for compatibility with the asciidoc command. If not
+    set, the safe mode level defaults to <i>unsafe</i> when Asciidoctor is invoked using this script.
+  </dd>
+</dl>
+
+<h3>Document Settings</h3>
+
+<dl>
+  <dt><b>-a, --attribute</b>=<i>ATTRIBUTE</i></dt>
+  <dd>
+    <p>
+      Define, override, or unset a document attribute. This attribute takes
+      precedence over the same attribute defined in the source file unless
+      either the name or value ends in <i>@</i>. No substitutions are applied to the value.
+    </p>
+
+    <p>
+      <i>ATTRIBUTE</i> is normally formatted as a key-value pair, in the form <i>NAME=VALUE</i>. Alternate forms are <i>NAME</i> (where the <i>VALUE</i> defaults to an empty string), <i>NAME!</i> (unsets the <i>NAME</i> attribute), and <i>NAME=VALUE@</i> (or <i>NAME@=VALUE</i>) (where <i>VALUE</i> does not override the <i>NAME</i> attribute if it’s already defined in the source document). A value
+      containing spaces must be enclosed in quotes, in the form <i>NAME="VALUE WITH SPACES"</i>.
+    </p>
+
+    <p>This option may be specified more than once.</p>
+  </dd>
+  <dt><b>-b, --backend</b>=<i>BACKEND</i></dt>
+  <dd>
+    Backend output file format: <i>html5</i>, <i>docbook5</i>, and <i>manpage</i> are supported out of the box. You can also use the backend alias names <i>html</i> (aliased to <i>html5</i>) or <i>docbook</i> (aliased to <i>docbook5</i>). Other values can be passed, but if Asciidoctor cannot resolve the
+    backend to a converter, it will fail. Defaults to <i>html5</i>.
+  </dd>
+  <dt><b>-d, --doctype</b>=<i>DOCTYPE</i></dt>
+  <dd>
+    Document type: <i>article</i>, <i>book</i>, <i>manpage</i>, or <i>inline</i>. Sets the root element when using the <i>docbook</i> backend and the style class on the HTML body element when using the <i>html</i> backend. The <i>book</i> document type allows multiple level-0 section titles in a single document.
+    The <i>manpage</i> document type enables parsing of metadata necessary to produce a man page.
+    The <i>inline</i> document type allows the content of a single paragraph to be formatted and
+    returned without wrapping it in a containing element. Defaults to <i>article</i>.
+  </dd>
+</dl>
+
+<h3>Document Conversion</h3>
+
+<dl>
+  <dt><b>-D, --destination-dir</b>=<i>DIR</i></dt>
+  <dd>
+    Destination output directory. Defaults to the directory containing the
+    source file or, if the source is read from a stream, the working directory.
+    If specified, the directory is resolved relative to the working directory.
+  </dd>
+  <dt><b>-E, --template-engine</b>=<i>NAME</i></dt>
+  <dd>
+    Template engine to use for the custom converter templates. The gem with the
+    same name as the engine will be loaded automatically. This name is also
+    used to build the full path to the custom converter templates. If a
+    template engine is not specified, it will be auto-detected based on the
+    file extension of the custom converter templates found.
+  </dd>
+  <dt><b>-e, --embedded</b></dt>
+  <dd>
+    Output an embeddable document, which excludes the header, the footer, and
+    everything outside the body of the document. This option is useful for
+    producing documents that can be inserted into an external template.
+  </dd>
+  <dt><b>-I, --load-path</b>=<i>DIRECTORY</i></dt>
+  <dd>
+    <p>
+      Add the specified directory to the load path, so that <i>-r</i> can load extensions from outside the default Ruby load path.
+    </p>
+
+    <p>This option may be specified more than once.</p>
+  </dd>
+  <dt><b>-n, --section-numbers</b></dt>
+  <dd>Auto-number section titles. Synonym for <b>--attribute sectnums</b>.</dd>
+  <dt><b>-o, --out-file</b>=<i>OUT_FILE</i></dt>
+  <dd>
+    Write output to file <i>OUT_FILE</i>. Defaults to the base name of the input file suffixed with <i>backend</i> extension. The file is resolved relative to the working directory. If the
+    input is read from standard input or a named pipe (fifo), then the output
+    file defaults to stdout. If <i>OUT_FILE</i> is <i>-</i>, then the output file is written to standard output.
+  </dd>
+  <dt><b>-R, --source-dir</b>=<i>DIR</i></dt>
+  <dd>
+    Source directory. Currently only used if the destination directory is also
+    specified. Used to preserve the directory structure of files converted
+    within this directory in the destination directory. If specified, the
+    directory is resolved relative to the working directory.
+  </dd>
+  <dt><b>-r, --require</b>=<i>LIBRARY</i></dt>
+  <dd>
+    <p>
+      Require the specified library before executing the processor, using the
+      standard Ruby require.
+    </p>
+
+    <p>This option may be specified more than once.</p>
+  </dd>
+  <dt><b>-s, --no-header-footer</b></dt>
+  <dd>
+    Output an embeddable document, which excludes the header, the footer, and
+    everything outside the body of the document. This option is useful for
+    producing documents that can be inserted into an external template.
+  </dd>
+  <dt><b>--sourcemap</b></dt>
+  <dd>
+    Enable the sourcemap option on the parser, which instructs the parser to
+    add source location information to each parsed block. The sourcemap
+    information is useful for extensions that need access to the file and line
+    number of blocks in the source document.
+  </dd>
+  <dt><b>-T, --template-dir</b>=<i>DIR</i></dt>
+  <dd>
+    <p>
+      A directory containing custom converter templates that override one or
+      more templates from the built-in set. (requires <i>tilt</i> gem)
+    </p>
+
+    <p>
+      If there is a subfolder that matches the engine name (if specified), that
+      folder is appended to the template directory path. Similarly, if there is
+      a subfolder in the resulting template directory that matches the name of
+      the backend, that folder is appended to the template directory path.
+    </p>
+
+    <p>
+      This option may be specified more than once. Matching templates in later
+      directories override templates discovered in previous directories.
+    </p>
+  </dd>
+</dl>
+
+<h3>Processing Information</h3>
+
+<dl>
+  <dt><b>--log-level</b>=<i>LEVEL</i></dt>
+  <dd>
+    Set the minimum severity level (default: WARN) of application log messages
+    that get reported.
+  </dd>
+  <dt><b>--failure-level</b>=<i>LEVEL</i></dt>
+  <dd>
+    Set the minimum logging level (default: FATAL) that yields a non-zero exit
+    code (i.e., failure). If this option is not set, the program exits with a
+    zero exit code even if warnings or errors have been logged.
+  </dd>
+  <dt><b>-q, --quiet</b></dt>
+  <dd>Silence application log messages and script warnings.</dd>
+  <dt><b>--trace</b></dt>
+  <dd>Include backtrace information when reporting errors.</dd>
+  <dt><b>-v, --verbose</b></dt>
+  <dd>
+    Sets log level to DEBUG so all application log messages are printed to
+    stderr, including DEBUG and INFO levels. If the <code>--log-level</code> option is also specified, it takes precedence.
+  </dd>
+  <dt><b>-w, --warnings</b></dt>
+  <dd>Turn on script warnings (applies to executed code).</dd>
+  <dt><b>-t, --timings</b></dt>
+  <dd>Print timings report to stderr (time to read, parse, and convert).</dd>
+</dl>
+
+<h3>Program Information</h3>
+
+<dl>
+  <dt><b>-h, --help</b> [<i>TOPIC</i>]</dt>
+  <dd>
+    Print a help message. Show the command usage if <i>TOPIC</i> is not specified or recognized. Dump the Asciidoctor man page (in
+    troff/groff format) if <i>TOPIC</i> is <i>manpage</i>. Print an AsciiDoc syntax crib sheet (in AsciiDoc) if <i>TOPIC</i> is <i>syntax</i>.
+  </dd>
+  <dt><b>-V, --version</b></dt>
+  <dd>
+    <p>Print program version number.</p>
+
+    <p><b>-v</b> can also be used if no source files are specified.</p>
+  </dd>
+</dl>
+
+<h2>Environment</h2>
+
+<p>
+  <b>Asciidoctor</b> honors the <b>SOURCE_DATE_EPOCH</b> environment variable. If this variable is assigned an integer value, that
+  value is used as the epoch of all input documents and as the local date and
+  time. See <a href="https://reproducible-builds.org/specs/source-date-epoch/">https://reproducible-builds.org/specs/source-date-epoch/</a> for more information about this environment variable.
+</p>
+
+<h2>Exit Status</h2>
+
+<dl>
+  <dt><b>0</b></dt>
+  <dd>Success.</dd>
+  <dt><b>1</b></dt>
+  <dd>
+    Failure (syntax or usage error; configuration error; document processing
+    failure; unexpected error).
+  </dd>
+</dl>
+
+<h2>Bugs</h2>
+
+<p>
+  Refer to the <b>Asciidoctor</b> issue tracker at <a href="https://github.com/asciidoctor/asciidoctor/issues?q=is%3Aopen">https://github.com/asciidoctor/asciidoctor/issues?q=is%3Aopen</a>.
+</p>
+
+<h2>Authors</h2>
+
+<p>
+  <b>Asciidoctor</b> is led and maintained by Dan Allen and Sarah White and has received
+  contributions from many individuals in the Asciidoctor community. The project
+  was started in 2012 by Ryan Waldron based on a prototype written by Nick
+  Hengeveld for the Git website. Jason Porter wrote the first implementation of
+  the CLI interface provided by this command.
+</p>
+
+<p>
+  <b>AsciiDoc.py</b> was created by Stuart Rackham and has received contributions from many
+  individuals in the AsciiDoc.py community.
+</p>
+
+<h2>Resources</h2>
+
+<p>
+  <b>Project website:</b> <a href="https://asciidoctor.org">https://asciidoctor.org</a>
+</p>
+
+<p>
+  <b>Project documentation:</b> <a href="https://docs.asciidoctor.org">https://docs.asciidoctor.org</a>
+</p>
+
+<p>
+  <b>Community chat:</b> <a href="https://chat.asciidoctor.org">https://chat.asciidoctor.org</a>
+</p>
+
+<p>
+  <b>Source repository:</b> <a href="https://github.com/asciidoctor/asciidoctor">https://github.com/asciidoctor/asciidoctor</a>
+</p>
+
+<p>
+  <b>Mailing list archive:</b> <a href="https://discuss.asciidoctor.org">https://discuss.asciidoctor.org</a>
+</p>
+
+<h2>Copying</h2>
+
+<p>
+  Copyright (C) 2012-present Dan Allen, Sarah White, Ryan Waldron, and the
+  individual contributors to Asciidoctor. Use of this software is granted under
+  the terms of the MIT License.
+</p>

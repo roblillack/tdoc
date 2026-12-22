@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 #[cfg(feature = "remote")]
 use std::time::Duration;
 use tdoc::formatter::{Formatter, FormattingStyle};
-use tdoc::{ftml, gemini, html, markdown, pager, Document};
+use tdoc::{asciidoc, ftml, gemini, html, markdown, pager, Document};
 use url::Url;
 
 /// How often `--watch` polls the input file for modifications.
@@ -26,7 +26,7 @@ const WATCH_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_milli
 #[command(
     name = "tdoc",
     version,
-    about = "View and export FTML, HTML, Markdown, and Gemini documents"
+    about = "View and export FTML, HTML, Markdown, AsciiDoc, and Gemini documents"
 )]
 struct Cli {
     /// Input file or URL (omit to read from stdin)
@@ -55,6 +55,7 @@ enum InputFormat {
     Ftml,
     Html,
     Markdown,
+    AsciiDoc,
     Gemini,
 }
 
@@ -63,6 +64,8 @@ enum InputFormatArg {
     Ftml,
     Html,
     Markdown,
+    #[value(name = "asciidoc")]
+    AsciiDoc,
     Gemini,
 }
 
@@ -72,6 +75,7 @@ impl From<InputFormatArg> for InputFormat {
             InputFormatArg::Ftml => InputFormat::Ftml,
             InputFormatArg::Html => InputFormat::Html,
             InputFormatArg::Markdown => InputFormat::Markdown,
+            InputFormatArg::AsciiDoc => InputFormat::AsciiDoc,
             InputFormatArg::Gemini => InputFormat::Gemini,
         }
     }
@@ -96,6 +100,7 @@ enum OutputFormat {
     Text,
     Ftml,
     Markdown,
+    AsciiDoc,
     Html,
     Gemini,
 }
@@ -427,6 +432,7 @@ fn detect_input_format(extension: Option<&str>) -> Option<InputFormat> {
         "ftml" => Some(InputFormat::Ftml),
         "html" | "htm" => Some(InputFormat::Html),
         "md" | "markdown" => Some(InputFormat::Markdown),
+        "adoc" | "asciidoc" | "asc" => Some(InputFormat::AsciiDoc),
         "gmi" | "gemini" => Some(InputFormat::Gemini),
         _ => None,
     }
@@ -444,6 +450,8 @@ fn parse_document(
             .map_err(|err| format!("Unable to parse {display_name} as HTML: {err}")),
         InputFormat::Markdown => markdown::parse(reader)
             .map_err(|err| format!("Unable to parse {display_name} as Markdown: {err}")),
+        InputFormat::AsciiDoc => asciidoc::parse(reader)
+            .map_err(|err| format!("Unable to parse {display_name} as AsciiDoc: {err}")),
         InputFormat::Gemini => gemini::parse(reader)
             .map_err(|err| format!("Unable to parse {display_name} as Gemini: {err}")),
     }
@@ -832,6 +840,22 @@ fn write_output(document: &Document, output_path: &Path) -> Result<(), String> {
             file.flush()
                 .map_err(|err| format!("Unable to flush {}: {err}", output_path.display()))
         }
+        OutputFormat::AsciiDoc => {
+            let mut file = File::create(output_path).map_err(|err| {
+                format!(
+                    "Unable to open {} for writing: {err}",
+                    output_path.display()
+                )
+            })?;
+            asciidoc::write(&mut file, document).map_err(|err| {
+                format!(
+                    "Unable to write AsciiDoc to {}: {err}",
+                    output_path.display()
+                )
+            })?;
+            file.flush()
+                .map_err(|err| format!("Unable to flush {}: {err}", output_path.display()))
+        }
         OutputFormat::Html => {
             let mut file = File::create(output_path).map_err(|err| {
                 format!(
@@ -867,6 +891,7 @@ fn determine_output_format(extension: Option<&str>) -> Option<OutputFormat> {
         "txt" | "text" => Some(OutputFormat::Text),
         "ftml" => Some(OutputFormat::Ftml),
         "md" | "markdown" => Some(OutputFormat::Markdown),
+        "adoc" | "asciidoc" | "asc" => Some(OutputFormat::AsciiDoc),
         "html" | "htm" => Some(OutputFormat::Html),
         "gmi" | "gemini" => Some(OutputFormat::Gemini),
         _ => None,

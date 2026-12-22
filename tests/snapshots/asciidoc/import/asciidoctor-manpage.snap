@@ -1,0 +1,6 @@
+---
+source: tests/asciidoc_import.rs
+expression: rendered
+extension: html
+snapshot_kind: binary
+---

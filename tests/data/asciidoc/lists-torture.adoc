@@ -1,0 +1,88 @@
+= Lists, nested in every way
+:description: What can be attached to, and nested in, the items of a list
+
+.Different markers
+* First level,
+wrapped without an indentation
+** Second level
+*** Third level
+- Another marker nests even deeper
+* Back on the first level
+
+.Ordered lists
+. One
+.. One, a
+.. One, b
+... Deeper
+. Two
+* Bullets in an ordered item
+** and more of them
+. Three
+
+//-
+
+. A separate list, thanks to the comment above
+
+.Attached blocks
+* A paragraph follows
++
+The attached paragraph.
+* Code follows
++
+[source,rust]
+----
+fn main() {
+    println!("* not an item");
+}
+----
++
+And another paragraph.
+* A list and a quote follow
+** Nested
++
+Attached to the nested item.
+
++
+____
+Attached to the item around it.
+
+* A list inside of the quote
+____
+* An open block follows
++
+--
+First paragraph.
+
+. A list of its own
+. with two items
+
+Last paragraph.
+--
+
+.Tasks
+* [ ] To do
+* [x] Done
+** [*] A nested one that's done
+** [ ] A nested one that isn't
+* [ ] Another one
+
+.Definitions
+CPU:: The brain of the computer.
+RAM::
+Forgets everything
+when it is turned off.
+Storage::
+* Hard disk
+* Solid state drive
++
+Attached to the last item.
+Term one::
+Term two:: Two terms share this definition.
+Outer:: Has definitions inside.
+Inner one::: First
+Inner two::: Second
++
+[NOTE]
+====
+A note inside of the inner definition.
+====

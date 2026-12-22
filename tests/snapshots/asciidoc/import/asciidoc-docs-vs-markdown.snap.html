@@ -1,0 +1,423 @@
+<h1>Compare AsciiDoc to Markdown</h1>
+
+<p>
+  The most compelling reason to choose a lightweight markup language for
+  writing is to minimize the number of technical concepts an author must grasp
+  in order to be immediately productive. In other words, the goal is to be able
+  to <i>write without friction</i>. While that’s certainly the goal of both AsciiDoc and Markdown, and both are
+  very approachable for newcomers, this page explores why AsciiDoc is a more
+  suitable alternative to Markdown as your content grows and evolves.
+</p>
+
+<h2>Starting with Markdown</h2>
+
+<p>
+  The most prevalent lightweight markup language is Markdown. (At least,
+  Markdown is what you call it at first). The main advantage of Markdown lies
+  in its primitive syntax: its manual and cheatsheet are one and the same. But
+  this advantage is also its greatest weakness.
+</p>
+
+<p>
+  As soon as authors need something slightly more complex than basic prose
+  (e.g., tables, cross references, footnotes, embedded YouTube videos, etc.),
+  they find themselves resorting to embedded HTML or seeking out more
+  feature-rich implementations. Markdown has become a maze of different
+  implementations, termed “flavors”, which make a universal definition evasive.
+</p>
+
+<blockquote>
+  <p>
+    <b>Note:</b> The IETF has declared “there is no such thing as "invalid" Markdown.” See <a href="https://tools.ietf.org/html/rfc7763#section-1.1">This Is Markdown! Or: Markup and Its Discontents</a>.
+  </p>
+</blockquote>
+
+<p>
+  Here’s how the story inevitably goes. You start out with Markdown. Then it’s
+  Markdown + X. Then Markdown + X + Y. And down the rabbit hole you go. What’s
+  worse, X and Y often require you to sprinkle in HTML, unnecessarily coupling
+  content with presentation and wrecking portability. Your instinct to choose
+  Markdown is good. There are just better options.
+</p>
+
+<h2>Graduating to AsciiDoc</h2>
+
+<p>
+  AsciiDoc presents a more sound alternative. The AsciiDoc syntax is more
+  concise than (or at least as concise as) Markdown. At the same time, AsciiDoc
+  offers power and flexibility without requiring the use of HTML or “flavors”
+  for essential syntax such as tables, description lists, admonitions (tips,
+  notes, warnings, etc.) and table of contents.
+</p>
+
+<p>
+  It’s important to understand that AsciiDoc was initially designed as a
+  plain-text alternative to the DocBook XML schema. AsciiDoc isn’t stuck in a
+  game of whack-a-mole trying to satisfy publishing needs like Markdown.
+  Rather, the AsciiDoc syntax was explicitly designed with the needs of
+  publishing in mind, both print and web. If the need arises, you can make full
+  use of the huge choice of tools available for a DocBook workflow using
+  Asciidoctor’s DocBook converter. That’s why mapping to an enterprise
+  documentation format like DocBook remains a key use case for AsciiDoc.
+</p>
+
+<p>
+  And yet, AsciiDoc is simple enough to stand in as a better flavor of
+  Markdown. But what truly makes AsciiDoc the right investment is that its
+  syntax was designed to be extended as a core feature. This extensibility not
+  only means that AsciiDoc has a lot more to offer, with room to grow, it also
+  fulfills the objective of ensuring your content is maximally reusable.
+</p>
+
+<h2>Comparison by example</h2>
+
+<p>
+  The following table shows the AsciiDoc syntax as it compares to Markdown.
+  Since AsciiDoc supports a broader range of syntax than Markdown, this
+  side-by-side comparison focuses mainly on areas where the syntax overlaps.
+</p>
+
+<p><b>A selection of AsciiDoc language features compared to Markdown</b></p>
+
+<table>
+  <tr>
+    <th>Language Feature</th>
+    <th>Markdown</th>
+    <th>AsciiDoc</th>
+  </tr>
+  <tr>
+    <td>Bold (constrained)</td>
+    <td>**bold**</td>
+    <td>*bold*</td>
+  </tr>
+  <tr>
+    <td>Bold (unconstrained)</td>
+    <td>**b**old</td>
+    <td>**b**old</td>
+  </tr>
+  <tr>
+    <td>Italic (constrained)</td>
+    <td>*italic*</td>
+    <td>_italic_</td>
+  </tr>
+  <tr>
+    <td>Italic (unconstrained)</td>
+    <td><i>n/a</i></td>
+    <td>__i__talic</td>
+  </tr>
+  <tr>
+    <td>Monospace (constrained)</td>
+    <td>`monospace`</td>
+    <td>`monospace`</td>
+  </tr>
+  <tr>
+    <td>Monospace (unconstrained)</td>
+    <td>`m`onospace</td>
+    <td>``m``onospace</td>
+  </tr>
+  <tr>
+    <td>Literal monospace</td>
+    <td>
+      `http://localhost:8080`<br />
+      `/issue/{id}`
+    </td>
+    <td>
+      `+http://localhost:8080+`<br />
+      `+/issue/{id}+`
+    </td>
+  </tr>
+  <tr>
+    <td>Link with label</td>
+    <td>[Asciidoctor](https://asciidoctor.org)</td>
+    <td>https://asciidoctor.org[Asciidoctor]</td>
+  </tr>
+  <tr>
+    <td>Relative link</td>
+    <td>[user guide](user-guide.html)</td>
+    <td>
+      link:user-guide.html[user guide]<br />
+      xref:user-guide.adoc[user guide]
+    </td>
+  </tr>
+  <tr>
+    <td>File link</td>
+    <td>
+      [get the PDF]({% raw %}{{ site.url }}{% endraw %}/assets/mydoc.pdf)
+    </td>
+    <td>link:{site-url}/assets/mydoc.pdf[get the PDF]</td>
+  </tr>
+  <tr>
+    <td>Cross reference</td>
+    <td>
+      See [Usage](#_usage).<br />
+      <br />
+      &lt;h2 id="_usage">Usage&lt;/h2>
+    </td>
+    <td>
+      See &lt;&lt;_usage>>.<br />
+      <br />
+      == Usage
+    </td>
+  </tr>
+  <tr>
+    <td>Block ID (aka anchor)</td>
+    <td>&lt;h2 id="usage">Usage&lt;/h2></td>
+    <td>
+      [#usage]<br />
+      == Usage
+    </td>
+  </tr>
+  <tr>
+    <td>Inline anchor</td>
+    <td><i>n/a</i></td>
+    <td>. [[step-1]]Download the software</td>
+  </tr>
+  <tr>
+    <td>Inline image w/ alt text</td>
+    <td>![Logo](/images/logo.png)</td>
+    <td>image:logo.png[Logo]</td>
+  </tr>
+  <tr>
+    <td>Block image w/ alt text</td>
+    <td><i>n/a</i></td>
+    <td>image::logo.png[Logo]</td>
+  </tr>
+  <tr>
+    <td>Section heading*</td>
+    <td>## Heading 2</td>
+    <td>== Heading 2</td>
+  </tr>
+  <tr>
+    <td>Blockquote*</td>
+    <td>
+      > Quoted text.<br />
+      ><br />
+      > Another paragraph in quote.
+    </td>
+    <td>
+      ____<br />
+      Quoted text.<br />
+      <br />
+      Another paragraph in quote.<br />
+      ____
+    </td>
+  </tr>
+  <tr>
+    <td>Literal block</td>
+    <td>&emsp14;&emsp14;&emsp14;&emsp14;$ gem install asciidoctor</td>
+    <td>
+      <b>Indented (by 1 or more spaces)</b><br />
+       $ gem install asciidoctor<br />
+      <b>Delimited</b><br />
+      ....<br />
+      $ gem install asciidoctor<br />
+      ....
+    </td>
+  </tr>
+  <tr>
+    <td>Code block*</td>
+    <td>
+      ```java<br />
+      public class Person {<br />
+      &emsp14;&emsp14;private String name;<br />
+      &emsp14;&emsp14;public Person(String name) {<br />
+      &emsp14;&emsp14;&emsp14;&emsp14;this.name = name;<br />
+      &emsp14;&emsp14;}<br />
+      }<br />
+      ```
+    </td>
+    <td>
+      [source,java]<br />
+      ----<br />
+      public class Person {<br />
+      &emsp14;&emsp14;private String name;<br />
+      &emsp14;&emsp14;public Person(String name) {<br />
+      &emsp14;&emsp14;&emsp14;&emsp14;this.name = name;<br />
+      &emsp14;&emsp14;}<br />
+      }<br />
+      ----
+    </td>
+  </tr>
+  <tr>
+    <td>Unordered list</td>
+    <td>
+      * apples<br />
+      * orange<br />
+      &emsp14;&emsp14;* temple<br />
+      &emsp14;&emsp14;* navel<br />
+      * bananas
+    </td>
+    <td>
+      * apples<br />
+      * oranges<br />
+      ** temple<br />
+      ** navel<br />
+      * bananas
+    </td>
+  </tr>
+  <tr>
+    <td>Ordered list</td>
+    <td>
+      1. first<br />
+      2. second<br />
+      3. third
+    </td>
+    <td>
+      . first<br />
+      . second<br />
+      . third
+    </td>
+  </tr>
+  <tr>
+    <td>Thematic break (aka horizontal rule)*</td>
+    <td>
+      ***<br />
+      <br />
+      * * *<br />
+      <br />
+      ---<br />
+      <br />
+      - - -<br />
+      <br />
+      ___<br />
+      <br />
+      _ _ _
+    </td>
+    <td>'''</td>
+  </tr>
+  <tr>
+    <td>Typographic quotes (aka “smart quotes”)</td>
+    <td>
+      Enabled through an extension switch, but offer little control in how they
+      are applied.
+    </td>
+    <td>
+      The `'90s popularized a new form of music known as "`grunge`" rock.<br />
+      It'll turn out to have an impact that extended well beyond music.
+    </td>
+  </tr>
+  <tr>
+    <td>Document header</td>
+    <td>
+      <b>Slapped on as “front matter”</b><br />
+      ---<br />
+      layout: docs<br />
+      title: Writing posts<br />
+      prev_section: defining-frontmatter<br />
+      next_section: creating-pages<br />
+      permalink: /docs/writing-posts/<br />
+      ---
+    </td>
+    <td>
+      <b>Native support!</b><br />
+      = Writing posts<br />
+      :page-layout: base<br />
+      :showtitle:<br />
+      :prev_section: defining-frontmatter<br />
+      :next_section: creating-pages
+    </td>
+  </tr>
+  <tr>
+    <td>Admonitions</td>
+    <td><i>n/a</i></td>
+    <td>
+      TIP: You can add line numbers to source listings by adding the word
+      `numbered` in the attribute list after the language name.
+    </td>
+  </tr>
+  <tr>
+    <td>Sidebars</td>
+    <td><i>n/a</i></td>
+    <td>
+      .Lightweight Markup<br />
+      ****<br />
+      Writing languages that let you type less and express more.<br />
+      ****
+    </td>
+  </tr>
+  <tr>
+    <td>Block titles</td>
+    <td><i>n/a</i></td>
+    <td>
+      .Grocery list<br />
+      * Milk<br />
+      * Eggs<br />
+      * Bread
+    </td>
+  </tr>
+  <tr>
+    <td>Includes</td>
+    <td><i>n/a</i></td>
+    <td>link:intro.adoc[role=include]</td>
+  </tr>
+  <tr>
+    <td>URI reference</td>
+    <td>
+      Go to the [home page][home].<br />
+      <br />
+      [home]: https://example.org
+    </td>
+    <td>
+      :home: https://example.org<br />
+      <br />
+      Go to the {home}[home page].
+    </td>
+  </tr>
+  <tr>
+    <td>Custom CSS classes</td>
+    <td><i>n/a</i></td>
+    <td>[.path]_Gemfile_</td>
+  </tr>
+</table>
+
+<p>
+  * Asciidoctor also supports the Markdown syntax for this language feature.
+</p>
+
+<p>You can see that AsciiDoc has the following advantages over Markdown:</p>
+
+<ul>
+  <li>
+    <p>
+      AsciiDoc uses the same number of markup characters or less when compared
+      to Markdown in nearly all cases.
+    </p>
+  </li>
+
+  <li>
+    <p>
+      AsciiDoc uses a consistent formatting scheme (i.e., it has consistent
+      patterns).
+    </p>
+  </li>
+
+  <li>
+    <p>
+      AsciiDoc can handle all permutations of nested inline (and block)
+      formatting, whereas Markdown often falls down.
+    </p>
+  </li>
+
+  <li>
+    <p>
+      AsciiDoc handles cases that Markdown doesn’t, such as a proper approach
+      to inner-word markup, source code blocks and block-level images.
+    </p>
+  </li>
+</ul>
+
+<blockquote>
+  <p>
+    <b>Note:</b> Certain Markdown flavors, such as Markdown Extra, support additional
+    features such as tables and description lists. However, since these
+    features don’t appear in “plain” Markdown, they’re not included in the
+    comparison table. But they’re supported natively by AsciiDoc.
+  </p>
+</blockquote>
+
+<p>
+  Asciidoctor, which is used for converting AsciiDoc on GitHub and GitLab,
+  emulates some of the common parts of the Markdown syntax, like headings,
+  blockquotes and fenced code blocks, simplifying the migration from Markdown
+  to AsciiDoc. For details, see <a href="syntax-quick-reference.adoc#markdown-compatibility">Markdown compatibility</a>.
+</p>

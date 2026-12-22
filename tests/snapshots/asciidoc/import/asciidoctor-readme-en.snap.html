@@ -1,0 +1,845 @@
+<h1>Asciidoctor</h1>
+
+<p>
+  <a href="https://asciidoctor.org">Asciidoctor</a> is a fast, open source, Ruby-based text processor for parsing AsciiDoc® into
+  a document model and converting it to output formats such as HTML 5, DocBook
+  5, manual pages, PDF, EPUB 3, and other formats.
+</p>
+
+<p>
+  Asciidoctor also has an ecosystem of extensions, converters, build plugins,
+  and tools to help you author and publish content written in <a href="https://docs.asciidoctor.org/asciidoctor/latest/#relationship-to-asciidoc">AsciiDoc</a>. You can find the documentation for these projects at <a href="https://docs.asciidoctor.org">https://docs.asciidoctor.org</a>.
+</p>
+
+<p>
+  In addition to running on Ruby, Asciidoctor can be executed on a JVM using <a href="https://github.com/asciidoctor/asciidoctorj">AsciidoctorJ</a> or in any JavaScript environment using <a href="https://github.com/asciidoctor/asciidoctor.js">Asciidoctor.js</a>.
+</p>
+
+<p>
+  This document is also available in the following languages:<br />
+  <a href="README-zh_CN.adoc">简体中文</a> | <a href="README-de.adoc">Deutsch</a> | <a href="README-fr.adoc">Français</a> | <a href="README-jp.adoc">日本語</a>
+</p>
+
+<p><b>Key documentation</b></p>
+
+<ul>
+  <li>
+    <p>
+      <a href="https://docs.asciidoctor.org/asciidoctor/latest/">Asciidoctor Documentation</a>
+    </p>
+  </li>
+
+  <li>
+    <p>
+      <a href="https://docs.asciidoctor.org/asciidoc/latest/">AsciiDoc Language Documentation</a>
+    </p>
+  </li>
+
+  <li>
+    <p>
+      <a href="https://docs.asciidoctor.org/asciidoc/latest/syntax-quick-reference/">AsciiDoc Syntax Quick Reference</a>
+    </p>
+  </li>
+</ul>
+
+<h2>Sponsors</h2>
+
+<p>
+  We want to recognize our <a href="https://asciidoctor.org/supporters">sponsors</a> for their commitment to improving the state of technical documentation by
+  supporting this project. Thank you sponsors! Without your generous support,
+  Asciidoctor would not be possible.
+</p>
+
+<p>
+  You can support this project by becoming a sponsor through <a href="https://opencollective.com/asciidoctor">OpenCollective</a>.
+</p>
+
+<h2>AsciiDoc Processing and Built-in Converters</h2>
+
+<p>
+  AsciiDoc is the language.<br />
+  Asciidoctor is the processor.
+</p>
+
+<p>
+  Asciidoctor reads the AsciiDoc source, as shown in the panel on the left in
+  the image below, and converts it to publishable formats, such as HTML 5, as
+  shown rendered in the panel on the right.
+</p>
+
+<p>
+  <a href="https://cdn.jsdelivr.net/gh/asciidoctor/asciidoctor/screenshot.png">Preview of AsciiDoc source and corresponding rendered HTML</a>
+</p>
+
+<p>
+  Asciidoctor provides built-in <a href="https://docs.asciidoctor.org/asciidoctor/latest/converters/">converters</a> for three output formats by default: <a href="https://docs.asciidoctor.org/asciidoctor/latest/html-backend/">HTML 5</a>, <a href="https://docs.asciidoctor.org/asciidoctor/latest/docbook-backend/">DocBook 5</a>, and <a href="https://docs.asciidoctor.org/asciidoctor/latest/manpage-backend/">man page</a> (short for manual page). Additional converters, such as PDF and EPUB 3, are
+  provided by separate gems. Asciidoctor also provides an out-of-the-box HTML
+  experience complete with a <a href="https://docs.asciidoctor.org/asciidoctor/latest/html-backend/default-stylesheet/">default stylesheet</a> and built-in integrations like Font Awesome (for icons), highlight.js,
+  Rouge, and Pygments (for source highlighting), and MathJax (for STEM
+  processing).
+</p>
+
+<h2>Asciidoctor Ecosystem</h2>
+
+<p>
+  Although Asciidoctor is written in Ruby, it does not mean you need Ruby to
+  use it. Asciidoctor can be executed on a JVM using <a href="https://docs.asciidoctor.org/asciidoctorj/latest/">AsciidoctorJ</a> or in any JavaScript environment (including the browser) using <a href="https://docs.asciidoctor.org/asciidoctor.js/latest/">Asciidoctor.js</a>.
+</p>
+
+<p>
+  Installing an Asciidoctor processor is just the beginning of your publishing
+  experience. Asciidoctor gives you access to a ecosystem of extensions and
+  tools, ranging from add-on converters, to extended syntax, to build plugins,
+  to integrated writing and preview environments:
+</p>
+
+<ul>
+  <li>
+    <p>
+      <a href="https://docs.asciidoctor.org/diagram-extension/latest/">Asciidoctor Diagram</a>
+    </p>
+  </li>
+
+  <li>
+    <p>
+      <a href="https://docs.asciidoctor.org/maven-tools/latest/">Maven plugin and site module</a>
+    </p>
+  </li>
+
+  <li>
+    <p>
+      <a href="https://github.com/asciidoctor/asciidoctor-gradle-plugin">Gradle plugin</a>
+    </p>
+  </li>
+
+  <li>
+    <p>
+      <a href="https://docs.asciidoctor.org/asciidoclet/latest/">Asciidoclet</a>
+    </p>
+  </li>
+
+  <li>
+    <p>
+      <a href="https://docs.asciidoctor.org/reveal.js-converter/latest/">reveal.js converter</a>
+    </p>
+  </li>
+
+  <li>
+    <p>
+      <a href="https://docs.asciidoctor.org/epub3-converter/latest/">EPUB 3 converter</a>
+    </p>
+  </li>
+
+  <li>
+    <p>
+      <a href="https://intellij-asciidoc-plugin.ahus1.de/docs">IntelliJ plugin</a>
+    </p>
+  </li>
+
+  <li>
+    <p>
+      <a href="https://docs.asciidoctor.org/asciidoctor/latest/tooling/#web-browser-add-ons-preview-only">web browser extensions</a>
+    </p>
+  </li>
+
+  <li>
+    <p><a href="https://github.com/asciidoctor">and more</a></p>
+  </li>
+</ul>
+
+<p>
+  Asciidoctor is the successor to AsciiDoc.py. If you’re using AsciiDoc.py, see
+  <a href="https://docs.asciidoctor.org/asciidoctor/latest/migrate/asciidoc-py/">Migrate from AsciiDoc.py</a> to learn how to upgrade to Asciidoctor.
+</p>
+
+<h2>Requirements</h2>
+
+<p>
+  Asciidoctor works on Linux, macOS and Windows and requires one of the
+  following implementations of <a href="https://www.ruby-lang.org">Ruby</a>:
+</p>
+
+<ul>
+  <li>
+    <p>CRuby (aka MRI) 2.7 - 4.0</p>
+  </li>
+
+  <li>
+    <p>JRuby 9.4.0 - 10.1.2</p>
+  </li>
+
+  <li>
+    <p>TruffleRuby (GraalVM)</p>
+  </li>
+</ul>
+
+<blockquote>
+  <p><b>Caution</b></p>
+
+  <p>
+    If you’re using a non-English Windows environment, you may bump into an <code>Encoding::UndefinedConversionError</code> when invoking Asciidoctor. To solve this issue, we recommend overriding
+    the default external and internal character encodings to <code>utf-8</code>. You can do so by setting the <code>RUBYOPT</code> environment variable as follows:
+  </p>
+
+  <pre>
+RUBYOPT="-E utf-8:utf-8"
+</pre>
+
+  <p>
+    Once you make this change, all your Unicode headaches should be behind you.
+  </p>
+
+  <p>
+    If you’re using an IDE like Eclipse, make sure you set the encoding to
+    UTF-8 there as well. Asciidoctor is optimized to work with UTF-8 as the
+    default encoding.
+  </p>
+</blockquote>
+
+<h2>Installation</h2>
+
+<p>
+  Asciidoctor is packaged and distributed to RubyGems.org as a RubyGem (aka
+  gem) named <a href="https://rubygems.org/gems/asciidoctor">asciidoctor</a>. The asciidoctor gem can be installed on all major operating systems using
+  Ruby packaging tools (gem or bundle). Asciidoctor is also distributed as a
+  Docker image, as a package for numerous Linux distributions, and as a package
+  for macOS (via Homebrew and MacPorts).
+</p>
+
+<h3>Linux package managers</h3>
+
+<p>
+  The version of Asciidoctor installed by the package manager may not match the
+  latest release of Asciidoctor. Consult the package repository for your
+  distribution to find out which version is packaged per distribution release.
+</p>
+
+<ul>
+  <li>
+    <p>
+      <a href="https://pkgs.alpinelinux.org/packages?name=asciidoctor">Alpine Linux (asciidoctor)</a>
+    </p>
+  </li>
+
+  <li>
+    <p>
+      <a href="https://www.archlinux.org/packages/?name=asciidoctor">Arch Linux (asciidoctor)</a>
+    </p>
+  </li>
+
+  <li>
+    <p>
+      <a href="https://packages.debian.org/sid/asciidoctor">Debian (asciidoctor)</a>
+    </p>
+  </li>
+
+  <li>
+    <p>
+      <a href="https://apps.fedoraproject.org/packages/rubygem-asciidoctor">Fedora (asciidoctor)</a>
+    </p>
+  </li>
+
+  <li>
+    <p>
+      <a href="https://software.opensuse.org/package/rubygem-asciidoctor">OpenSUSE (rubygem-asciidoctor)</a>
+    </p>
+  </li>
+
+  <li>
+    <p>
+      <a href="https://packages.ubuntu.com/search?keywords=asciidoctor">Ubuntu (asciidoctor)</a>
+    </p>
+  </li>
+</ul>
+
+<p>
+  If you want to use a version of Asciidoctor that’s newer than what is
+  installed by the package manager, see the <a href="#gem-install">gem installation instructions</a>.
+</p>
+
+<p>apk (Alpine Linux)</p>
+
+<p>To install the gem on Alpine Linux, open a terminal and type:</p>
+
+<pre>
+$ sudo apk add asciidoctor
+</pre>
+
+<p>pacman (Arch Linux)</p>
+
+<p>
+  To install the gem on Arch-based distributions, open a terminal and type:
+</p>
+
+<pre>
+$ sudo pacman -S asciidoctor
+</pre>
+
+<p>APT</p>
+
+<p>
+  On Debian and Debian-based distributions such as Ubuntu, use APT to install
+  Asciidoctor. To install the package, open a terminal and type:
+</p>
+
+<pre>
+$ sudo apt-get install -y asciidoctor
+</pre>
+
+<p>DNF</p>
+
+<p>
+  On RPM-based Linux distributions, such as Fedora, CentOS, and RHEL, use the
+  DNF package manager to install Asciidoctor. To install the package, open a
+  terminal and type:
+</p>
+
+<pre>
+$ sudo dnf install -y asciidoctor
+</pre>
+
+<p>zypper (SLES/openSUSE)</p>
+
+<p>To install the gem on SLES and openSUSE, open a terminal and type:</p>
+
+<pre>
+$ sudo zypper install -y 'rubygem(asciidoctor)'
+</pre>
+
+<h3>macOS</h3>
+
+<p>Homebrew</p>
+
+<p>
+  You can use <a href="https://brew.sh">Homebrew</a>, the macOS package manager, to install Asciidoctor. If you don’t have
+  Homebrew on your computer, complete the <a href="https://brew.sh">installation instructions</a> first.
+</p>
+
+<p>
+  Once Homebrew is installed, you’re ready to install the <code>asciidoctor</code> gem. Open a terminal and type:
+</p>
+
+<pre>
+$ brew install asciidoctor
+</pre>
+
+<p>
+  Homebrew installs the <code>asciidoctor</code> gem into an exclusive prefix that’s independent of system gems.
+</p>
+
+<p>MacPorts</p>
+
+<p>
+  You can also use <a href="https://www.macports.org">MacPorts</a>, another package manager for macOS, to install Asciidoctor. If you don’t
+  have MacPorts on your computer, complete the <a href="https://www.macports.org/install.php">installation instructions</a> first.
+</p>
+
+<p>
+  Once MacPorts is installed, you’re ready to install the <code>asciidoctor</code> gem via the <a href="https://ports.macports.org/port/asciidoctor/">Asciidoctor port</a>. Open a terminal and type:
+</p>
+
+<pre>
+$ sudo port install asciidoctor
+</pre>
+
+<h3>Windows</h3>
+
+<p>To use Asciidoctor with Windows, you have two options.</p>
+
+<p>Chocolatey</p>
+
+<p>
+  When you already use <a href="https://chocolatey.org">chocolatey</a> on your machine, you can use:
+</p>
+
+<pre>
+choco install ruby
+</pre>
+
+<p>Then follow <a href="#gem-install">gem installation instructions</a>.</p>
+
+<p>Rubyinstaller</p>
+
+<p>
+  Or you use the <a href="https://rubyinstaller.org/downloads/">Rubyinstaller</a>, download the package for your Windows Version and after the installation go
+  ahead with <a href="#gem-install">gem installation instructions</a>.
+</p>
+
+<h3>gem install</h3>
+
+<p>
+  Before installing Asciidoctor using <code>gem install</code>, you should set up <a href="https://rvm.io">RVM</a> (or similar) to install Ruby in your home directory (i.e., user space).
+  Then, you can safely use the <code>gem</code> command to install or update the Asciidoctor gem, or any other gem for that
+  matter. When using RVM, gems are installed in a location isolated from the
+  system. (You should never use the gem command to install system-wide gems).
+</p>
+
+<p>
+  Once you’ve installed Ruby using RVM, and you have activated it using <code>rvm use 3.0</code>, open a terminal and type:
+</p>
+
+<pre>
+$ gem install asciidoctor
+</pre>
+
+<p>
+  If you want to install a pre-release version (e.g., a release candidate),
+  use:
+</p>
+
+<pre>
+$ gem install asciidoctor --pre
+</pre>
+
+<h3>Docker</h3>
+
+<p>
+  See <a href="https://github.com/asciidoctor/docker-asciidoctor">Installing Asciidoctor using Docker</a>.
+</p>
+
+<h3>Bundler</h3>
+
+<ol>
+  <li>
+    <p>
+      Create a Gemfile in the root folder of your project (or the current
+      directory)
+    </p>
+  </li>
+
+  <li>
+    <p>Add the <code>asciidoctor</code> gem to your Gemfile as follows:</p>
+    <pre>
+source 'https://rubygems.org'
+gem 'asciidoctor'
+# or specify the version explicitly
+# gem 'asciidoctor', '2.0.22'
+</pre>
+  </li>
+
+  <li>
+    <p>Save the Gemfile</p>
+  </li>
+
+  <li>
+    <p>Open a terminal and install the gem using:</p>
+    <pre>
+$ bundle
+</pre>
+  </li>
+</ol>
+
+<p>
+  To upgrade the gem, specify the new version in the Gemfile and run <code>bundle</code> again. Using <code>bundle update</code> (without specifying a gem) is <b>not</b> recommended as it will also update other gems, which may not be the desired
+  result.
+</p>
+
+<h2>Upgrade</h2>
+
+<p>
+  If you installed Asciidoctor using a package manager, your operating system
+  is probably configured to automatically update packages, in which case you
+  don’t need to update the gem manually.
+</p>
+
+<h3>apk (Alpine Linux)</h3>
+
+<p>To upgrade the gem, use:</p>
+
+<pre>
+$ sudo apk add -u asciidoctor
+</pre>
+
+<h3>APT</h3>
+
+<p>To upgrade the gem, use:</p>
+
+<pre>
+$ sudo apt-get upgrade -y asciidoctor
+</pre>
+
+<h3>DNF</h3>
+
+<p>To upgrade the gem, use:</p>
+
+<pre>
+$ sudo dnf update -y asciidoctor
+</pre>
+
+<h3>zypper (SLES/openSUSE)</h3>
+
+<p>To upgrade the gem, use:</p>
+
+<pre>
+$ sudo zypper update -y 'rubygem(asciidoctor)'
+</pre>
+
+<h3>Homebrew (macOS)</h3>
+
+<p>To upgrade the gem, use:</p>
+
+<pre>
+$ brew update
+$ brew upgrade asciidoctor
+</pre>
+
+<h3>MacPorts (macOS)</h3>
+
+<p>To upgrade the gem, use:</p>
+
+<pre>
+$ sudo port selfupdate
+$ sudo port upgrade asciidoctor
+</pre>
+
+<h3>gem install</h3>
+
+<p>
+  If you previously installed Asciidoctor using the <code>gem</code> command, you’ll need to manually upgrade Asciidoctor when a new version is
+  released. You can upgrade the gem by typing:
+</p>
+
+<pre>
+$ gem install asciidoctor
+</pre>
+
+<p>
+  When you install a new version of the gem using <code>gem install</code>, you end up with multiple versions installed. Use the following command to
+  remove the old versions:
+</p>
+
+<pre>
+$ gem cleanup asciidoctor
+</pre>
+
+<h2>Usage</h2>
+
+<p>
+  If the Asciidoctor gem installed successfully, the <code>asciidoctor</code> command line interface (CLI) will be available on your PATH. To verify it’s
+  available, run the following in your terminal:
+</p>
+
+<pre>
+$ asciidoctor --version
+</pre>
+
+<p>
+  You should see information about the Asciidoctor version and your Ruby
+  environment printed in the terminal.
+</p>
+
+<pre>
+Asciidoctor 2.0.22 [https://asciidoctor.org]
+Runtime Environment (ruby 3.0.1p64 [x86_64-linux]) (lc:UTF-8 fs:UTF-8 in:UTF-8 ex:UTF-8)
+</pre>
+
+<h3>Command line interface (CLI)</h3>
+
+<p>
+  The <code>asciidoctor</code> command allows you to invoke Asciidoctor from the command line (i.e., a
+  terminal).
+</p>
+
+<p>
+  The following command converts the file README.adoc to HTML and saves the
+  result to the file README.html in the same directory. The name of the
+  generated HTML file is derived from the source file by changing its file
+  extension to <code>.html</code>.
+</p>
+
+<pre>
+$ asciidoctor README.adoc
+</pre>
+
+<p>
+  You can control the Asciidoctor processor by adding various flags and
+  switches, which you can learn about using:
+</p>
+
+<pre>
+$ asciidoctor --help
+</pre>
+
+<p>For instance, to write the file to a different directory, use:</p>
+
+<pre>
+$ asciidoctor -D output README.adoc
+</pre>
+
+<p>
+  The <code>asciidoctor</code> <a href="https://asciidoctor.org/man/asciidoctor">man page</a> provides a complete reference of the command line interface.
+</p>
+
+<p>
+  Refer to the following resources to learn more about how to use the <code>asciidoctor</code> command.
+</p>
+
+<ul>
+  <li>
+    <p>
+      <a href="https://docs.asciidoctor.org/asciidoctor/latest/cli/">Process AsciiDoc using the CLI</a>
+    </p>
+  </li>
+
+  <li>
+    <p>
+      <a href="https://docs.asciidoctor.org/asciidoctor/latest/cli/options/">CLI options</a>
+    </p>
+  </li>
+</ul>
+
+<h3>Ruby API</h3>
+
+<p>
+  Asciidoctor also provides an API. The API is intended for integration with
+  other Ruby software, such as Rails, GitHub, and GitLab, as well as other
+  languages, such as Java (via AsciidoctorJ) and JavaScript (via
+  Asciidoctor.js).
+</p>
+
+<p>
+  To use Asciidoctor in your application, you first need to require the gem:
+</p>
+
+<pre>
+require 'asciidoctor'
+</pre>
+
+<p>You can then convert an AsciiDoc source file to an HTML file using:</p>
+
+<pre>
+Asciidoctor.convert_file 'README.adoc', to_file: true, safe: :safe
+</pre>
+
+<blockquote>
+  <p>
+    <b>Warning:</b> When using Asciidoctor via the API, the default safe mode is <code>:secure</code>. In secure mode, several core features are disabled, including the <code>include</code> directive. If you want to enable these features, you’ll need to explicitly
+    set the safe mode to <code>:server</code> (recommended) or <code>:safe</code>.
+  </p>
+</blockquote>
+
+<p>
+  You can also convert an AsciiDoc string to embeddable HTML (for inserting in
+  an HTML page) using:
+</p>
+
+<pre>
+content = '_Zen_ in the art of writing https://asciidoctor.org[AsciiDoc].'
+Asciidoctor.convert content, safe: :safe
+</pre>
+
+<p>
+  If you want the full HTML document, enable the <code>header_footer</code> option as follows:
+</p>
+
+<pre>
+content = '_Zen_ in the art of writing https://asciidoctor.org[AsciiDoc].'
+html = Asciidoctor.convert content, header_footer: true, safe: :safe
+</pre>
+
+<p>
+  If you need access to the parsed document, you can split the conversion into
+  discrete steps:
+</p>
+
+<pre>
+content = '_Zen_ in the art of writing https://asciidoctor.org[AsciiDoc].'
+document = Asciidoctor.load content, header_footer: true, safe: :safe
+puts document.doctitle
+html = document.convert
+</pre>
+
+<p>
+  Keep in mind that if you don’t like the output Asciidoctor produces, <i>you can change it!</i> Asciidoctor supports custom converters that can handle converting from the
+  parsed document to the generated output.
+</p>
+
+<p>
+  One easy way to customize the output piecemeal is by using the template
+  converter. The template converter allows you to supply a <a href="https://github.com/rtomayko/tilt">Tilt</a>-supported template file to handle converting any node in the document.
+</p>
+
+<p>
+  However you go about it, you <i>can</i> have 100% control over the output. For more information about how to use the
+  API or to customize the output, see:
+</p>
+
+<ul>
+  <li>
+    <p>
+      <a href="https://docs.asciidoctor.org/asciidoctor/latest/api/">Process AsciiDoc using the API</a>
+    </p>
+  </li>
+
+  <li>
+    <p>
+      <a href="https://docs.asciidoctor.org/asciidoctor/latest/api/options/">API options</a>
+    </p>
+  </li>
+
+  <li>
+    <p>
+      <a href="https://docs.asciidoctor.org/asciidoctor/latest/safe-modes/">Safe modes</a>
+    </p>
+  </li>
+</ul>
+
+<h2>Contributing</h2>
+
+<p>
+  New contributors are always welcome! If you discover errors or omissions in
+  the source code, documentation, or website content, please don’t hesitate to
+  submit an issue or open a pull request with a fix.
+</p>
+
+<p>Here are some ways <b>you</b> can contribute:</p>
+
+<ul>
+  <li>
+    <p>by using prerelease (alpha, beta or preview) versions</p>
+  </li>
+
+  <li>
+    <p>by reporting bugs</p>
+  </li>
+
+  <li>
+    <p>by suggesting new features</p>
+  </li>
+
+  <li>
+    <p>by writing or editing documentation</p>
+  </li>
+
+  <li>
+    <p>by writing code with tests — <i>No patch is too small.</i></p>
+    <ul>
+      <li>
+        <p>fix typos</p>
+      </li>
+
+      <li>
+        <p>add comments</p>
+      </li>
+
+      <li>
+        <p>clean up inconsistent whitespace</p>
+      </li>
+
+      <li>
+        <p>write tests!</p>
+      </li>
+    </ul>
+  </li>
+
+  <li>
+    <p>by refactoring code</p>
+  </li>
+
+  <li>
+    <p>
+      by fixing <a href="https://github.com/asciidoctor/asciidoctor/issues">issues</a>
+    </p>
+  </li>
+
+  <li>
+    <p>by reviewing patches</p>
+  </li>
+</ul>
+
+<p>
+  The <a href="CONTRIBUTING.adoc">Contributing</a> guide provides information on how to create, style, and submit issues,
+  feature requests, code, and documentation to Asciidoctor.
+</p>
+
+<h2>Getting Help</h2>
+
+<p>
+  Asciidoctor is developed to help you easily write and publish your content.
+  But we can’t do it without your input. If you need assistance or want to
+  provide feedback, please follow the links to the resources listed on the <a href="https://docs.asciidoctor.org/about/support/">Get Help</a> page in the docs. Here’s a quick summary:
+</p>
+
+<dl>
+  <dt>Project chat (Zulip)</dt>
+  <dd>
+    <a href="https://chat.asciidoctor.org">https://chat.asciidoctor.org</a>
+  </dd>
+  <dt>Discussion list (archived)</dt>
+  <dd>
+    <a href="https://discuss.asciidoctor.org">https://discuss.asciidoctor.org</a>
+  </dd>
+  <dt>Social media (Twitter)</dt>
+  <dd>
+    Follow <a href="https://twitter.com/asciidoctor">@asciidoctor</a> or search the <a href="https://twitter.com/search?f=tweets&amp;q=%23asciidoctor">#asciidoctor</a> hashtag
+  </dd>
+</dl>
+
+<p>
+  The Asciidoctor organization on GitHub hosts the project’s source code, issue
+  tracker, and sub-projects.
+</p>
+
+<dl>
+  <dt>Source repository (git)</dt>
+  <dd>
+    <a href="https://github.com/asciidoctor/asciidoctor">https://github.com/asciidoctor/asciidoctor</a>
+  </dd>
+  <dt>Issue tracker</dt>
+  <dd>
+    <a href="https://github.com/asciidoctor/asciidoctor/issues">https://github.com/asciidoctor/asciidoctor/issues</a>
+  </dd>
+  <dt>Asciidoctor organization on GitHub</dt>
+  <dd>
+    <a href="https://github.com/asciidoctor">https://github.com/asciidoctor</a>
+  </dd>
+</dl>
+
+<h2>Code of Conduct</h2>
+
+<p>
+  The core Asciidoctor project is governed by the <a href="https://github.com/asciidoctor/.github/blob/HEAD/CODE-OF-CONDUCT.md">Code of Conduct</a> for the Asciidoctor community of projects. By participating, you’re agreeing
+  to honor this code. Let’s work together to make this a welcoming,
+  professional, inclusive, and safe environment for everyone.
+</p>
+
+<h2>Versioning and Release Policy</h2>
+
+<p>
+  This project adheres to semantic versioning (<b>major.minor.patch</b>). Typically, patch releases are only made for the current minor release.
+  However, exceptions are made on a case-by-case basis to address security
+  vulnerabilities and other high-priority issues.
+</p>
+
+<h2>Copyright and License</h2>
+
+<p>
+  Copyright © 2012-present Dan Allen, Sarah White, Ryan Waldron, and the
+  individual contributors to Asciidoctor. Use of this software is granted under
+  the terms of the MIT License.
+</p>
+
+<p>See the <a href="LICENSE">LICENSE</a> for the full license text.</p>
+
+<h2>Authors</h2>
+
+<p>
+  <b>Asciidoctor</b> is led by <a href="https://github.com/mojavelinux">Dan Allen</a> and <a href="https://github.com/graphitefriction">Sarah White</a> and has received contributions from <a href="https://github.com/asciidoctor/asciidoctor/graphs/contributors">many individuals</a> in Asciidoctor’s awesome community. The project was initiated in 2012 by <a href="https://github.com/erebor">Ryan Waldron</a> based on a prototype written by <a href="https://github.com/nickh">Nick Hengeveld</a> for the Git website.
+</p>
+
+<p>
+  <b>AsciiDoc.py</b> was started and maintained by Stuart Rackham from <a href="https://github.com/asciidoc-py/asciidoc-py2/blob/HEAD/CHANGELOG.txt">2002 to 2013</a> and has received contributions from many individuals in the <a href="https://github.com/asciidoc-py/asciidoc-py2/graphs/contributors">AsciiDoc.py community</a>.
+</p>
+
+<h2>Trademarks</h2>
+
+<p>
+  AsciiDoc® and AsciiDoc Language™ are trademarks of the Eclipse Foundation,
+  Inc.
+</p>
+
+<h2>Changelog</h2>
+
+<p>
+  Refer to the <a href="CHANGELOG.adoc">CHANGELOG</a> for a complete list of changes in older releases.
+</p>

@@ -6,7 +6,7 @@
 [![Docs.rs](https://docs.rs/tdoc/badge.svg)](https://docs.rs/tdoc)
 
 A command-line tool and Rust library for reading, rendering, and converting text
-documents — across Markdown, HTML, Gemini, and FTML.
+documents — across Markdown, AsciiDoc, HTML, Gemini, and FTML.
 
 Point `tdoc` at a file, a URL, or stdin and it renders the content as richly styled
 terminal output, or converts it from one format into another. Every supported format
@@ -22,7 +22,8 @@ happens to support.
 
 ## CLI usage
 
-`tdoc` is a single binary for viewing and converting Markdown, HTML, Gemini, and FTML.
+`tdoc` is a single binary for viewing and converting Markdown, AsciiDoc, HTML,
+Gemini, and FTML.
 When no input path is provided it reads from stdin. The input format is detected from the
 file extension (override it with `--input-format`), and the output format is detected from
 the `--output`/`-o` file extension.
@@ -30,6 +31,7 @@ the `--output`/`-o` file extension.
 ```bash
 # View a local file with ANSI styling (defaults to a pager)
 tdoc notes.md
+tdoc manual.adoc
 tdoc email.html
 tdoc capsule.gmi
 tdoc document.ftml
@@ -47,6 +49,7 @@ cat notes.md | tdoc --input-format markdown
 tdoc paper.md   --output paper.html    # Markdown -> HTML
 tdoc paper.html --output paper.md      # HTML -> Markdown
 tdoc paper.ftml --output paper.gmi     # FTML -> Gemini
+tdoc paper.adoc --output paper.md      # AsciiDoc -> Markdown
 tdoc paper.md   --output paper.txt     # Wrapped ASCII text
 
 # Watch the input and refresh live (Ctrl-C to stop)
@@ -67,6 +70,7 @@ tdoc provides a comprehensive toolkit for working with text documents in Rust:
 - **Terminal Rendering**: Render documents to terminal screens with full support for ASCII/ANSI formatting, including **bold**, _italic_, <u>underline</u>, <del>strikethrough</del>, <mark>highlight</mark>, `code`, [clickable links](https://github.com/roblillack/tdoc), tables, checklists, and all supported paragraph types
 - **Format Conversion**: Convert between formats with a shared document model:
   - **Markdown**: Import and export Markdown documents with full round-trip support
+  - **AsciiDoc**: Import and export AsciiDoc documents (see [below](#asciidoc) for what is lost)
   - **Gemini**: Import and export Gemini text (.gmi) documents with full round-trip support
   - **FTML**: Import and export FTML (a strict subset of HTML5) with full round-trip support
   - **HTML**: Import HTML documents (basic support), with plans for full HTML export
@@ -80,6 +84,7 @@ Every format tdoc understands maps onto the same in-memory document tree, so any
 input can be rendered to the terminal or converted to any supported output:
 
 - **Markdown** — the familiar lightweight markup, including task lists and tables
+- **AsciiDoc** (`.adoc`, `.asciidoc`, `.asc`) — the markup language of Asciidoctor and Antora
 - **HTML** — imported into the document tree (basic support)
 - **Gemini** (`.gmi`) — the text format of the Gemini protocol
 - **FTML** — Formatted Text Markup Language (see below)
@@ -89,6 +94,27 @@ input can be rendered to the terminal or converted to any supported output:
 **FTML (Formatted Text Markup Language)** is a lightweight document format designed for simplicity and ease of processing. As a **strict subset of HTML5**, it stays fully compatible with standard web technologies while being far easier to parse and work with programmatically. It provides the essentials of rich text — paragraphs, headings, lists, and inline styles — without the complexity of full HTML, which makes it well suited to emails, memos, notes, and help documentation. FTML is also **diffable** (designed to work well with version control) and **unambiguous** (usually only one way to express something).
 
 For the full FTML specification, see the [original repository](https://github.com/roblillack/ftml).
+
+### AsciiDoc
+
+AsciiDoc knows far more than tdoc's document model does. What has no equivalent is
+mapped to whatever comes closest: admonitions, sidebars, and examples become quotes,
+block titles become bold paragraphs, and headings below the third level become text.
+Inline markup such as images, footnotes, and index terms is kept as it is when writing
+AsciiDoc again. The attributes in the header of a document become its metadata, just like
+the YAML front matter in Markdown.
+
+A few things to be aware of:
+
+- No other files are read: an `include::` directive becomes a link to the file it names.
+- Headings underlined with `====` or `----` (“setext” style) are not supported.
+- Languages of code blocks, table formats, IDs, and roles are lost.
+- When writing, text that looks like markup is escaped, but apostrophes are not. AsciiDoc
+  turns `it's` into `it’s`.
+
+To save an edited document without losing any of this, use `asciidoc::parse_with_source`
+and `asciidoc::write_spliced`. They keep the source of everything that was not edited, along
+with the attributes and delimiters of what was.
 
 ## Document model
 
@@ -225,8 +251,8 @@ Text spans can have optional styles:
 
 ## Library Usage
 
-Each format lives in its own module (`tdoc::ftml`, `tdoc::markdown`, `tdoc::gemini`, and
-`tdoc::html`), and every module exposes a `parse` function returning a `Document` and a
+Each format lives in its own module (`tdoc::ftml`, `tdoc::markdown`, `tdoc::asciidoc`,
+`tdoc::gemini`, and `tdoc::html`), and every module exposes a `parse` function returning a `Document` and a
 `write` function to emit one.
 
 ### Reading Documents
@@ -363,6 +389,8 @@ Go version:
 | **Import/Export**      |             |               |                                           |
 | Markdown Import        | ✅ Full     | ❌ Planned    | Only Rust version has implementation      |
 | Markdown Export        | ✅ Full     | ✅ Full       | Both implementations complete             |
+| AsciiDoc Import        | ✅ Full     | ❌ None       | Only Rust version has implementation      |
+| AsciiDoc Export        | ✅ Full     | ❌ None       | Only Rust version has implementation      |
 | Gemini Import          | ✅ Full     | ❌ None       | Only Rust version has implementation      |
 | Gemini Export          | ✅ Full     | ❌ None       | Only Rust version has implementation      |
 | HTML Import            | ✅ Full     | ✅ Full       | Both implementations complete             |

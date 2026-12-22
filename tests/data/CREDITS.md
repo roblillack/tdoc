@@ -42,3 +42,21 @@ restructured to make a useful fixture, say so in the notes.
   pulldown-cmark does not implement (notably several terms sharing one
   definition); the snapshots record what tdoc actually does, not what Markdown
   Extra would do.
+
+## AsciiDoc
+
+| Fixture | Source | Licence | Retrieved |
+| --- | --- | --- | --- |
+| `asciidoc/asciidoctor-manpage.adoc` | [Asciidoctor, `man/asciidoctor.adoc`](https://github.com/asciidoctor/asciidoctor/blob/ad6005323f48ec1c241023c8adcbde71cfd13068/man/asciidoctor.adoc) | [MIT](https://github.com/asciidoctor/asciidoctor/blob/ad6005323f48ec1c241023c8adcbde71cfd13068/LICENSE) | 2026-12-22 |
+| `asciidoc/asciidoctor-readme-en.adoc` | [Asciidoctor, `README.adoc`](https://github.com/asciidoctor/asciidoctor/blob/ad6005323f48ec1c241023c8adcbde71cfd13068/README.adoc) | [MIT](https://github.com/asciidoctor/asciidoctor/blob/ad6005323f48ec1c241023c8adcbde71cfd13068/LICENSE) | 2026-12-22 |
+| `asciidoc/asciidoctor-readme-jp.adoc` | [Asciidoctor, `README-jp.adoc`](https://github.com/asciidoctor/asciidoctor/blob/ad6005323f48ec1c241023c8adcbde71cfd13068/README-jp.adoc) | [MIT](https://github.com/asciidoctor/asciidoctor/blob/ad6005323f48ec1c241023c8adcbde71cfd13068/LICENSE) | 2026-12-22 |
+| `asciidoc/asciidoctor-syntax.adoc` | [Asciidoctor, `data/reference/syntax.adoc`](https://github.com/asciidoctor/asciidoctor/blob/ad6005323f48ec1c241023c8adcbde71cfd13068/data/reference/syntax.adoc) | [MIT](https://github.com/asciidoctor/asciidoctor/blob/ad6005323f48ec1c241023c8adcbde71cfd13068/LICENSE) | 2026-12-22 |
+| `asciidoc/asciidoc-docs-tables.adoc` | [AsciiDoc documentation, `docs/modules/tables/examples/table.adoc`](https://github.com/asciidoctor/asciidoc-docs/blob/45b7693d7327c8850e7f486049c125fb61e666db/docs/modules/tables/examples/table.adoc) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 2026-12-22 |
+| `asciidoc/asciidoc-docs-vs-markdown.adoc` | [AsciiDoc documentation, `docs/modules/ROOT/pages/asciidoc-vs-markdown.adoc`](https://github.com/asciidoctor/asciidoc-docs/blob/45b7693d7327c8850e7f486049c125fb61e666db/docs/modules/ROOT/pages/asciidoc-vs-markdown.adoc) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 2026-12-22 |
+
+### Notes
+
+- All of them are verbatim. Asciidoctor is copyright (C) 2012-present Dan Allen, Sarah
+  White, Ryan Waldron, and the individual contributors to Asciidoctor. The AsciiDoc
+  documentation is by Sarah White, Dan Allen, and other contributors.
+- `asciidoc/lists-torture.adoc` is not a third-party document. It was written for tdoc.
