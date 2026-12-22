@@ -70,3 +70,46 @@ fn should_skip_roundtrip(path: &std::path::Path) -> bool {
         .iter()
         .any(|skip| file_name.eq_ignore_ascii_case(skip))
 }
+
+fn write_markdown(document: &tdoc::Document) -> String {
+    let mut output = Vec::new();
+    markdown::write(&mut output, document).expect("write Markdown");
+    String::from_utf8(output).expect("UTF-8 output")
+}
+
+#[test]
+fn long_headings_stay_on_one_line() {
+    let source = "## [Unreleased](https://github.com/roblillack/tdoc/compare/v0.12.4...HEAD) - ReleaseDate and more\n";
+    let document = markdown::parse(Cursor::new(source)).unwrap();
+    assert_eq!(write_markdown(&document), source);
+}
+
+#[test]
+fn hard_break_in_heading_becomes_a_space() {
+    let document = tdoc::Document::new().with_paragraphs(vec![
+        tdoc::Paragraph::new_header1().with_content(vec![tdoc::Span::new_text("One\nTwo")])
+    ]);
+    assert_eq!(write_markdown(&document), "# One Two\n");
+}
+
+#[test]
+fn blank_lines_are_counted_from_the_end_of_the_previous_block() {
+    // (source, number of paragraphs)
+    let cases = [
+        // Neither an image without alt text nor an empty heading has any
+        // content event of its own.
+        ("Text\n\n![](a.png)\n\nMore\n", 3),
+        ("Text\n\n![](a.png)\n\n\nMore\n", 3),
+        ("Text\n\n#\n\n\nMore\n", 3),
+        // The blank lines around a link reference definition don't add up ...
+        ("Text\n\n\n[ref]: https://example.com\n\n\nMore\n", 2),
+        // ... but three in a row are an empty paragraph, whatever came before.
+        ("Text\n\n\n\nMore\n", 3),
+        ("Text\n\n![](a.png)\n\n\n\nMore\n", 4),
+        ("<!-- toc -->\n\n\n\nMore\n", 2),
+    ];
+    for (source, expected) in cases {
+        let document = markdown::parse(Cursor::new(source)).unwrap();
+        assert_eq!(document.paragraphs.len(), expected, "{source:?}");
+    }
+}
