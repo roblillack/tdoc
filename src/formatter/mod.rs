@@ -474,52 +474,18 @@ impl<W: Write> Formatter<W> {
                 self.write_alert(paragraph, prefix, continuation_prefix)?;
             }
             ParagraphType::Quote => {
+                // Only the first line may contain the marker of a list item.
+                let first_prefix = format!("{}{}", prefix, self.style.quote_prefix);
                 let quote_continuation =
                     format!("{}{}", continuation_prefix, self.style.quote_prefix);
 
-                let shared_prefix_len = prefix
-                    .chars()
-                    .zip(continuation_prefix.chars())
-                    .take_while(|(a, b)| a == b)
-                    .count();
-                let children = paragraph.children();
-                let list_context = prefix != continuation_prefix
-                    && shared_prefix_len > 0
-                    && !children.is_empty()
-                    && children.len() > 1
-                    && matches!(
-                        children.first().map(|p| p.paragraph_type()),
-                        Some(ParagraphType::Text)
-                    );
-
-                if list_context {
-                    let quote_prefix =
-                        format!("{}{}", continuation_prefix, self.style.quote_prefix);
-
-                    // Maintain owned storage for custom prefixes so borrowed slices stay valid.
-                    let owned_prefixes = [quote_prefix, quote_continuation.clone()];
-
-                    let default_first_prefix = owned_prefixes[0].as_str();
-                    let continuation = owned_prefixes[1].as_str();
-                    let first_line_prefixes = [prefix];
-
-                    self.write_paragraphs_with_prefixes(
-                        children,
-                        &first_line_prefixes,
-                        default_first_prefix,
-                        continuation,
-                        continuation_prefix,
-                    )?;
-                } else {
-                    let quote_prefix = format!("{}{}", prefix, self.style.quote_prefix);
-
-                    self.write_paragraphs(
-                        children,
-                        &quote_prefix,
-                        &quote_continuation,
-                        &quote_prefix,
-                    )?;
-                }
+                self.write_paragraphs_with_prefixes(
+                    paragraph.children(),
+                    &[first_prefix.as_str()],
+                    &quote_continuation,
+                    &quote_continuation,
+                    &quote_continuation,
+                )?;
             }
             ParagraphType::UnorderedList => {
                 for (idx, entry) in paragraph.entries().iter().enumerate() {
@@ -3370,12 +3336,30 @@ mod tests {
         let lines: Vec<&str> = result.lines().collect();
         let para1_index = lines
             .iter()
-            .position(|line| *line == "|  • Para 1")
+            .position(|line| *line == "|  • | Para 1")
             .expect("Para 1 line missing");
 
-        assert_eq!(lines.get(para1_index + 1), Some(&"|    "));
+        assert_eq!(lines.get(para1_index + 1), Some(&"|    | "));
         assert_eq!(lines.get(para1_index + 2), Some(&"|    | Para 2"));
-        assert!(!result.contains("|  • | Para 1"));
+    }
+
+    #[test]
+    fn test_quotes_at_start_of_list_items() {
+        let mut output = Vec::new();
+        let mut formatter = Formatter::new_ascii(&mut output);
+
+        let doc = doc(vec![ul_(vec![
+            li_(vec![quote_(vec![p__("first"), p__("second")])]),
+            li_(vec![quote_(vec![p__("only one")])]),
+        ])]);
+
+        formatter.write_document(&doc).unwrap();
+        let result = String::from_utf8(output).unwrap();
+
+        assert_eq!(
+            result.trim_end(),
+            " • | first\n   | \n   | second\n\n • | only one"
+        );
     }
 
     #[test]
