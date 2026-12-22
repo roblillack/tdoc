@@ -301,6 +301,7 @@ impl<'a> SourceTracker<'a> {
         frame.paragraphs = paragraphs.end;
         frame.blocks.push(SourceBlock {
             range: start..end.max(start),
+            content: start..end.max(start),
             inner: if paragraphs.len() == 1 {
                 inner
             } else {
@@ -330,6 +331,7 @@ impl<'a> SourceTracker<'a> {
         if is_item {
             self.frame().items.push(SourceItem {
                 range: frame.start..end.max(frame.start),
+                content: frame.start..end.max(frame.start),
                 checkbox: frame.checkbox,
                 blocks: frame.blocks,
             });

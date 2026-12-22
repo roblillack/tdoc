@@ -42,6 +42,11 @@ impl<'a> Tokenizer<'a> {
         }
     }
 
+    /// Where the next token starts.
+    pub fn position(&self) -> usize {
+        self.position
+    }
+
     fn shift(&mut self, end: &str) -> String {
         if let Some(pattern_pos) = find_subslice(self.bytes, self.position, end.as_bytes()) {
             let end_pos = pattern_pos + end.len();
@@ -176,7 +181,7 @@ impl<'a> Tokenizer<'a> {
 
         let bytes = self.bytes;
 
-        if self.position.saturating_add(3) < len
+        if self.position.saturating_add(2) < len
             && bytes[self.position] == b'<'
             && self.position + 1 < len
         {

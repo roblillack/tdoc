@@ -8,7 +8,9 @@
 //! document to an edited copy then tells which paragraphs need to be written
 //! anew; the text of all others is copied as it is.
 //!
-//! See `markdown::parse_with_source` and `markdown::write_spliced`.
+//! See `markdown::parse_with_source` and `markdown::write_spliced`, as well as
+//! [`html::parse_with_source`](crate::html::parse_with_source) and
+//! [`html::write_spliced`](crate::html::write_spliced).
 
 use crate::paragraph::Paragraph;
 use crate::Document;
@@ -25,6 +27,8 @@ use std::ops::Range;
 pub struct SourceBlock {
     /// Byte range in the source, without the line break that ends the block.
     pub range: Range<usize>,
+    /// The part of `range` without the tags around it, if the format has any.
+    pub(crate) content: Range<usize>,
     /// Indices into [`Document::paragraphs`], or into the paragraphs of the
     /// container the block is in. Never empty.
     pub paragraphs: Range<usize>,
@@ -40,12 +44,14 @@ impl SourceBlock {
             range.end += offset;
         };
         shift(&mut self.range);
+        shift(&mut self.content);
         match &mut self.inner {
             Inner::Opaque => {}
             Inner::Blocks(blocks) => blocks.iter_mut().for_each(|block| block.shift(offset)),
             Inner::Items(items) => {
                 for item in items {
                     shift(&mut item.range);
+                    shift(&mut item.content);
                     item.checkbox.iter_mut().for_each(shift);
                     item.blocks.iter_mut().for_each(|block| block.shift(offset));
                 }
@@ -70,6 +76,8 @@ pub(crate) enum Inner {
 pub(crate) struct SourceItem {
     /// From the marker to the end of the content.
     pub range: Range<usize>,
+    /// The part of `range` without the tags around it, if the format has any.
+    pub content: Range<usize>,
     /// The box of a task item, including the brackets.
     pub checkbox: Option<Range<usize>>,
     /// Empty if the item can only be replaced as a whole.

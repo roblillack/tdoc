@@ -6,17 +6,20 @@
 //! differs.
 
 pub mod gockl;
+mod splice;
 
 use crate::ftml::Writer;
+use crate::source::{Inner, SourceBlock, SourceDocument, SourceItem};
 use crate::{
-    ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, ParagraphType, Span,
-    TableCell, TableRow,
+    ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, ParagraphType, SourceFormat,
+    Span, TableCell, TableRow,
 };
-use gockl::{StartElementToken, Token, Tokenizer, TokenizerError};
+use gockl::{EmptyElementToken, StartElementToken, Token, Tokenizer, TokenizerError};
 use html_escape::decode_html_entities;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
+use std::ops::Range;
 use std::rc::Rc;
 use thiserror::Error;
 
@@ -45,9 +48,68 @@ pub fn parse<R: Read>(mut reader: R) -> crate::Result<Document> {
     let mut input = String::new();
     reader.read_to_string(&mut input)?;
 
-    Parser::new(&input)
-        .parse()
-        .map_err(|err| Box::new(err) as Box<dyn std::error::Error + Send + Sync>)
+    let (paragraphs, _) = Parser::new(&input).parse().map_err(Box::new)?;
+    Ok(Document {
+        metadata: None,
+        paragraphs,
+    })
+}
+
+/// Parses HTML, but keeps the source around, so that [`write_spliced`] can save an
+/// edited version of the document without touching the rest of the file.
+///
+/// Other than [`parse`], this also reads images. The document model has no
+/// equivalent for them, so they look like a link with the alternative text, but
+/// carry their source (see [`Span::raw`]).
+pub fn parse_with_source<R: Read>(mut reader: R) -> crate::Result<SourceDocument> {
+    let mut input = String::new();
+    reader.read_to_string(&mut input)?;
+
+    let mut parser = Parser::new(&input);
+    parser.reads_images = true;
+    let (paragraphs, blocks) = parser.parse().map_err(Box::new)?;
+    let document = Document {
+        metadata: None,
+        paragraphs,
+    };
+    Ok(SourceDocument::new(input, 0, document, blocks))
+}
+
+/// Writes `document`, an edited version of `original`, to a file in the format it
+/// was read from: everything that was not edited is copied from the source.
+///
+/// This goes for the head of the page, scripts, comments and all elements the
+/// document model has no equivalent for. When a paragraph, list item or quote is
+/// edited, its tags and their attributes stay the same.
+///
+/// # Examples
+///
+/// ```
+/// use std::io::Cursor;
+/// use tdoc::{html, Span};
+///
+/// let source = "<body class=\"a\">\n<div><p id=\"b\">Hello</p></div>\n</body>\n";
+/// let original = html::parse_with_source(Cursor::new(source)).unwrap();
+///
+/// let mut document = original.document().clone();
+/// document.paragraphs[0].content_mut().push(Span::new_text(" World"));
+///
+/// let mut output = Vec::new();
+/// html::write_spliced(&mut output, &original, &document).unwrap();
+/// assert_eq!(
+///     String::from_utf8(output).unwrap(),
+///     "<body class=\"a\">\n<div><p id=\"b\">Hello World</p></div>\n</body>\n"
+/// );
+/// ```
+pub fn write_spliced<W: Write>(
+    writer: &mut W,
+    original: &SourceDocument,
+    document: &Document,
+) -> std::io::Result<()> {
+    if original.source().trim().is_empty() {
+        return write_document(writer, document);
+    }
+    writer.write_all(splice::splice(original, &document.paragraphs)?.as_bytes())
 }
 
 struct Parser<'a> {
@@ -56,14 +118,22 @@ struct Parser<'a> {
     breadcrumbs: Vec<ParagraphNode>,
     list_item_level: usize,
     skip_stack: Vec<String>,
-    pending_token: Option<Token>,
+    pending_token: Option<(Token, Range<usize>)>,
     /// Tokens to consume before the live tokenizer. Used to replay a buffered
     /// `<table>` body when it turns out to be layout scaffolding.
-    injected: VecDeque<Token>,
+    injected: VecDeque<(Token, Range<usize>)>,
     /// While `true`, [`Parser::pull_token`] stops at the end of `injected`
     /// instead of falling through to the live tokenizer, keeping a replay
     /// bounded to its buffered tokens.
     replaying: bool,
+    source: &'a str,
+    /// Where the last token is in the source.
+    token_range: Range<usize>,
+    /// Whether images are part of the document.
+    reads_images: bool,
+    /// Where the elements start that are open, but have no meaning of their own.
+    /// Only those since the last block, i.e. right in front of the next text.
+    open_elements: Vec<usize>,
 }
 
 impl<'a> Parser<'a> {
@@ -77,6 +147,10 @@ impl<'a> Parser<'a> {
             pending_token: None,
             injected: VecDeque::new(),
             replaying: false,
+            source: input,
+            token_range: 0..0,
+            reads_images: false,
+            open_elements: Vec::new(),
         }
     }
 
@@ -84,41 +158,52 @@ impl<'a> Parser<'a> {
     /// replay buffer, and finally the live tokenizer. During a bounded replay
     /// (`replaying`) the live tokenizer is never touched.
     fn pull_token(&mut self) -> Result<Token, TokenizerError> {
-        if let Some(token) = self.pending_token.take() {
-            return Ok(token);
+        let next = if let Some(next) = self.pending_token.take() {
+            Some(next)
+        } else if let Some(next) = self.injected.pop_front() {
+            Some(next)
+        } else if self.replaying {
+            None
+        } else {
+            let start = self.tokenizer.position();
+            let token = self.tokenizer.next_token().map(normalize_void_element);
+            token
+                .ok()
+                .map(|token| (token, start..self.tokenizer.position()))
+        };
+        match next {
+            Some((token, range)) => {
+                self.token_range = range;
+                Ok(token)
+            }
+            None => {
+                self.token_range.start = self.token_range.end;
+                Err(TokenizerError::Eof)
+            }
         }
-        if let Some(token) = self.injected.pop_front() {
-            return Ok(token);
-        }
-        if self.replaying {
-            return Err(TokenizerError::Eof);
-        }
-        self.tokenizer.next_token()
     }
 
-    fn parse(mut self) -> Result<Document, HtmlError> {
-        while let Ok(token) = self.tokenizer.next_token() {
+    /// Makes [`Parser::pull_token`] return the token once more.
+    fn put_back(&mut self, token: Token) {
+        self.pending_token = Some((token, self.token_range.clone()));
+    }
+
+    /// Returns the paragraphs, and which part of the source they came from.
+    fn parse(mut self) -> Result<(Vec<Paragraph>, Vec<SourceBlock>), HtmlError> {
+        while let Ok(token) = self.pull_token() {
             self.process_token(token)?;
         }
 
-        let mut paragraphs = self
-            .document
-            .iter()
-            .map(ParagraphBuilder::to_paragraph)
-            .collect::<Vec<_>>();
-
-        paragraphs.retain(|paragraph| !is_empty_list(paragraph));
-
-        Ok(Document {
-            metadata: None,
-            paragraphs,
-        })
+        let (paragraphs, blocks) =
+            ParagraphBuilder::to_blocks(&self.document, |paragraph| !is_empty_list(paragraph));
+        Ok((paragraphs, separate_blocks(blocks)))
     }
 
     fn process_token(&mut self, token: Token) -> Result<(), HtmlError> {
         if self.process_skipped_tags(&token) {
             return Ok(());
         }
+        self.track_open_elements(&token);
 
         match token {
             Token::StartElement(start) => {
@@ -151,7 +236,14 @@ impl<'a> Parser<'a> {
                 if tag == "li" {
                     let parent = match self.parent() {
                         Some(parent) => parent,
-                        None => self.down(ParagraphType::UnorderedList)?,
+                        None => {
+                            // There is no tag for the list.
+                            let list = self.down(ParagraphType::UnorderedList)?;
+                            let start = self.token_range.start;
+                            list.borrow_mut().range = start..start;
+                            list.borrow_mut().content_range = start..start;
+                            list
+                        }
                     };
 
                     let parent_type = {
@@ -165,7 +257,8 @@ impl<'a> Parser<'a> {
                         return Err(HtmlError::UnexpectedListItem);
                     }
 
-                    parent.borrow_mut().start_new_list_item();
+                    let range = self.token_range.clone();
+                    parent.borrow_mut().start_new_list_item(range);
                     self.list_item_level += 1;
                     return Ok(());
                 }
@@ -175,7 +268,7 @@ impl<'a> Parser<'a> {
                 }
 
                 if inline_style_for(&tag).is_some() {
-                    self.pending_token = Some(Token::StartElement(start));
+                    self.put_back(Token::StartElement(start));
                     return self.read_paragraph(ParagraphType::Text, None, None);
                 }
             }
@@ -185,6 +278,10 @@ impl<'a> Parser<'a> {
                 if tag == "li" {
                     if self.list_item_level > 0 {
                         self.list_item_level -= 1;
+                    }
+                    if let Some(list) = self.parent() {
+                        let range = self.token_range.clone();
+                        list.borrow_mut().end_list_item(range);
                     }
                     return Ok(());
                 }
@@ -226,10 +323,47 @@ impl<'a> Parser<'a> {
             Token::EmptyElement(empty) if lowercase_name(empty.name()) == "hr" => {
                 self.down(ParagraphType::HorizontalRule)?;
             }
+            Token::EmptyElement(empty)
+                if (self.reads_images && is_image(&empty))
+                    || (is_checkbox(&empty) && self.is_in_list_item()) =>
+            {
+                self.put_back(Token::EmptyElement(empty));
+                return self.read_paragraph(ParagraphType::Text, None, None);
+            }
             _ => {}
         }
 
         Ok(())
+    }
+
+    fn track_open_elements(&mut self, token: &Token) {
+        let Some(element) = token.as_element() else {
+            return;
+        };
+        let name = lowercase_name(element.name());
+        if is_block_level(&name) || paragraph_type_for(&name).is_some() {
+            self.open_elements.clear();
+        } else if inline_style_for(&name).is_none() {
+            match token {
+                Token::StartElement(_) => self.open_elements.push(self.token_range.start),
+                Token::EndElement(_) => {
+                    self.open_elements.pop();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The range of text that isn't in an element of its own. If an element around it
+    /// ends in there, its start is included.
+    fn bare_range(&mut self, range: Range<usize>) -> Range<usize> {
+        let mut range = trim_range(self.source, range);
+        let open_elements = std::mem::take(&mut self.open_elements);
+        let missing = unbalanced_tags(&self.source[range.clone()]).1.len();
+        if missing > 0 && missing <= open_elements.len() {
+            range.start = open_elements[open_elements.len() - missing];
+        }
+        trim_unbalanced(self.source, range)
     }
 
     fn read_paragraph(
@@ -239,6 +373,10 @@ impl<'a> Parser<'a> {
         start_text: Option<String>,
     ) -> Result<(), HtmlError> {
         let node = self.down(para_type)?;
+        let content_start = match end_tag {
+            Some(_) => self.token_range.end,
+            None => self.token_range.start,
+        };
 
         let (mut content, extra_token, closed) = if para_type == ParagraphType::CodeBlock {
             let (text, token, closed) =
@@ -253,13 +391,40 @@ impl<'a> Parser<'a> {
             self.read_content(end_tag.as_deref(), start_text)?
         };
 
+        if para_type.is_leaf() {
+            let end = if closed {
+                self.token_range.clone()
+            } else {
+                self.token_range.start..self.token_range.start
+            };
+            let content_range = match end_tag {
+                Some(_) if closed => content_start..end.start,
+                Some(_) => trim_range(self.source, content_start..end.start),
+                None => self.bare_range(content_start..end.start),
+            };
+            let mut node = node.borrow_mut();
+            node.content_range = content_range;
+            node.range = match end_tag {
+                Some(_) if closed => node.range.start..end.end,
+                Some(_) => node.range.start..node.content_range.end,
+                None => node.content_range.clone(),
+            };
+        }
+
         if para_type != ParagraphType::CodeBlock {
             trim_trailing_line_breaks(&mut content);
         }
 
         if para_type == ParagraphType::Quote && has_meaningful_content(&content) {
             let text_para = self.down(ParagraphType::Text)?;
-            text_para.borrow_mut().content = content;
+            {
+                let range = content_start..self.token_range.start;
+                let range = trim_unbalanced(self.source, trim_range(self.source, range));
+                let mut text_para = text_para.borrow_mut();
+                text_para.content = content;
+                text_para.content_range = range.clone();
+                text_para.range = range;
+            }
             let _ = self.up(ParagraphType::Text);
         } else if (para_type == ParagraphType::Text && !content.is_empty())
             || matches!(
@@ -452,13 +617,17 @@ impl<'a> Parser<'a> {
                         continue;
                     }
 
+                    if self.reads_images && is_image(&empty) {
+                        spans.add(image_span(&empty));
+                        continue;
+                    }
+
                     if name == "input" {
-                        let is_checkbox = empty
-                            .attribute("type")
-                            .map(|value| value.eq_ignore_ascii_case("checkbox"))
-                            .unwrap_or(false);
-                        if is_checkbox {
-                            let checked = empty.attribute("checked").is_some();
+                        if is_checkbox(&empty) {
+                            let checked = empty
+                                .attributes()
+                                .iter()
+                                .any(|attribute| attribute.name.eq_ignore_ascii_case("checked"));
                             self.mark_current_list_item_checkbox(checked);
                         }
                         continue;
@@ -527,6 +696,8 @@ impl<'a> Parser<'a> {
                 Token::StartElement(start) => {
                     let name = lowercase_name(start.name());
                     if is_block_level(&name) {
+                        // Whoever reads the paragraph has to know about it.
+                        self.put_back(Token::StartElement(start));
                         let span = build_span(style, children, link_target.clone());
                         return Ok(SpanOutcome {
                             span,
@@ -557,12 +728,20 @@ impl<'a> Parser<'a> {
                 Token::EndElement(end) => {
                     let name = lowercase_name(end.name());
                     if name == end_tag || is_block_level(&name) {
+                        if name != end_tag {
+                            self.put_back(Token::EndElement(end));
+                        }
                         let span = build_span(style, children, link_target.clone());
                         return Ok(SpanOutcome {
                             span,
                             had_visible_text,
                         });
                     }
+                }
+                Token::EmptyElement(empty) if self.reads_images && is_image(&empty) => {
+                    children.push(image_span(&empty));
+                    had_visible_text = true;
+                    first = false;
                 }
                 _ => {}
             }
@@ -573,13 +752,18 @@ impl<'a> Parser<'a> {
         // Buffer the whole table once. We need the tokens twice: to build rows
         // for the keep-or-flatten decision, and — if the table is layout
         // scaffolding — to replay the cell contents as ordinary block flow.
+        let table_start = self.token_range.clone();
         let body = self.collect_table_tokens()?;
+        let table_end = self.token_range.clone();
         let rows = self.rows_from_tokens(body.clone())?;
 
         if is_genuine_table(start, &rows) {
             let node = self.down(ParagraphType::Table)?;
             node.borrow_mut().table_rows = rows;
             self.up(ParagraphType::Table)?;
+            let mut node = node.borrow_mut();
+            node.range = table_start.start..table_end.end;
+            node.content_range = table_start.end..table_end.start;
         } else {
             // The `<table>` is layout scaffolding (presentational role, a single
             // row/column, or no real content) rather than tabular data. HTML
@@ -589,6 +773,7 @@ impl<'a> Parser<'a> {
             // ignored, so lists, headings, and paragraphs survive intact —
             // exactly how documents read before table support existed.
             self.replay_tokens(body)?;
+            self.token_range = table_end;
         }
 
         Ok(())
@@ -597,7 +782,7 @@ impl<'a> Parser<'a> {
     /// Consumes the current `<table>` (its opening tag already read) and returns
     /// every token up to, but excluding, the matching `</table>`. Nested tables
     /// are retained so they can be re-evaluated on their own merits on replay.
-    fn collect_table_tokens(&mut self) -> Result<Vec<Token>, HtmlError> {
+    fn collect_table_tokens(&mut self) -> Result<Vec<(Token, Range<usize>)>, HtmlError> {
         let mut buffer = Vec::new();
         let mut depth = 1usize;
 
@@ -615,7 +800,7 @@ impl<'a> Parser<'a> {
                 _ => {}
             }
 
-            buffer.push(token);
+            buffer.push((token, self.token_range.clone()));
         }
 
         Ok(buffer)
@@ -623,13 +808,16 @@ impl<'a> Parser<'a> {
 
     /// Builds the table rows from a buffered body without disturbing the live
     /// token stream. Used only to decide whether the table is genuine.
-    fn rows_from_tokens(&mut self, tokens: Vec<Token>) -> Result<Vec<TableRow>, HtmlError> {
+    fn rows_from_tokens(
+        &mut self,
+        tokens: Vec<(Token, Range<usize>)>,
+    ) -> Result<Vec<TableRow>, HtmlError> {
         self.run_over_tokens(tokens, |parser| parser.read_table_body())
     }
 
     /// Re-runs buffered tokens through the normal block-flow parser, so a layout
     /// table's contents become regular paragraphs, lists, and headings.
-    fn replay_tokens(&mut self, tokens: Vec<Token>) -> Result<(), HtmlError> {
+    fn replay_tokens(&mut self, tokens: Vec<(Token, Range<usize>)>) -> Result<(), HtmlError> {
         self.run_over_tokens(tokens, |parser| {
             while let Ok(token) = parser.pull_token() {
                 parser.process_token(token)?;
@@ -643,7 +831,7 @@ impl<'a> Parser<'a> {
     /// state afterwards. This makes the helper reentrant for nested tables.
     fn run_over_tokens<T>(
         &mut self,
-        tokens: Vec<Token>,
+        tokens: Vec<(Token, Range<usize>)>,
         f: impl FnOnce(&mut Self) -> Result<T, HtmlError>,
     ) -> Result<T, HtmlError> {
         let saved_injected = std::mem::replace(&mut self.injected, VecDeque::from(tokens));
@@ -727,7 +915,7 @@ impl<'a> Parser<'a> {
                         }
                         "tr" => {
                             // Missing `</tr>`; yield control to the table reader.
-                            self.pending_token = Some(Token::StartElement(start));
+                            self.put_back(Token::StartElement(start));
                             return Ok(row);
                         }
                         _ => {}
@@ -739,7 +927,7 @@ impl<'a> Parser<'a> {
                         return Ok(row);
                     }
                     if matches!(name.as_str(), "table" | "thead" | "tbody" | "tfoot") {
-                        self.pending_token = Some(Token::EndElement(end));
+                        self.put_back(Token::EndElement(end));
                         return Ok(row);
                     }
                 }
@@ -776,7 +964,7 @@ impl<'a> Parser<'a> {
                 Token::StartElement(e) => lowercase_name(e.name()),
                 Token::EndElement(e) => lowercase_name(e.name()),
                 _ => {
-                    self.pending_token = Some(token);
+                    self.put_back(token);
                     break;
                 }
             };
@@ -785,7 +973,7 @@ impl<'a> Parser<'a> {
                 name.as_str(),
                 "td" | "th" | "tr" | "table" | "thead" | "tbody" | "tfoot"
             ) {
-                self.pending_token = Some(token);
+                self.put_back(token);
                 break;
             }
 
@@ -844,7 +1032,10 @@ impl<'a> Parser<'a> {
     }
 
     fn down(&mut self, para_type: ParagraphType) -> Result<ParagraphNode, HtmlError> {
-        let node = Rc::new(RefCell::new(ParagraphBuilder::new(para_type)));
+        let mut builder = ParagraphBuilder::new(para_type);
+        builder.range = self.token_range.clone();
+        builder.content_range = self.token_range.end..self.token_range.end;
+        let node = Rc::new(RefCell::new(builder));
 
         if let Some(parent) = self.parent() {
             let parent_type = {
@@ -903,8 +1094,20 @@ impl<'a> Parser<'a> {
             });
         }
 
+        {
+            let mut current = current.borrow_mut();
+            current.content_range.end = self.token_range.start;
+            current.range.end = self.token_range.end;
+        }
         self.breadcrumbs.pop();
         Ok(())
+    }
+
+    fn is_in_list_item(&self) -> bool {
+        self.parent().is_some_and(|parent| {
+            let parent = parent.borrow();
+            !parent.entries.is_empty()
+        })
     }
 
     fn parent(&self) -> Option<ParagraphNode> {
@@ -969,9 +1172,12 @@ impl<'a> Parser<'a> {
             })
             .cloned()
         {
-            list_node
-                .borrow_mut()
-                .mark_current_list_item_checkbox(checked);
+            let range = self.token_range.clone();
+            let mut list_node = list_node.borrow_mut();
+            list_node.mark_current_list_item_checkbox(checked);
+            if let Some(item) = list_node.item_ranges.last_mut() {
+                item.checkbox = Some(range);
+            }
         }
     }
 
@@ -1100,6 +1306,15 @@ struct DefinitionItemBuilder {
     definition: Vec<ParagraphNode>,
 }
 
+/// Where a list item is in the source.
+#[derive(Debug, Default)]
+struct ItemRange {
+    range: Range<usize>,
+    /// Without the tags.
+    content: Range<usize>,
+    checkbox: Option<Range<usize>>,
+}
+
 #[derive(Debug)]
 struct ParagraphBuilder {
     paragraph_type: ParagraphType,
@@ -1109,6 +1324,12 @@ struct ParagraphBuilder {
     checklist_states: Vec<Option<bool>>,
     table_rows: Vec<TableRow>,
     definition_items: Vec<DefinitionItemBuilder>,
+    /// Where the paragraph is in the source.
+    range: Range<usize>,
+    /// The same without the tags.
+    content_range: Range<usize>,
+    /// One for each of the `entries`.
+    item_ranges: Vec<ItemRange>,
 }
 
 impl ParagraphBuilder {
@@ -1121,6 +1342,9 @@ impl ParagraphBuilder {
             checklist_states: Vec::new(),
             table_rows: Vec::new(),
             definition_items: Vec::new(),
+            range: 0..0,
+            content_range: 0..0,
+            item_ranges: Vec::new(),
         }
     }
 
@@ -1157,15 +1381,30 @@ impl ParagraphBuilder {
             .push(node);
     }
 
-    fn start_new_list_item(&mut self) {
+    /// Starts an item with the tag at `range`.
+    fn start_new_list_item(&mut self, range: Range<usize>) {
         self.entries.push(Vec::new());
         self.checklist_states.push(None);
+        self.item_ranges.push(ItemRange {
+            content: range.end..range.end,
+            range,
+            checkbox: None,
+        });
+    }
+
+    /// Ends the current item with the tag at `range`.
+    fn end_list_item(&mut self, range: Range<usize>) {
+        if let Some(item) = self.item_ranges.last_mut() {
+            item.content.end = range.start;
+            item.range.end = range.end;
+        }
     }
 
     fn ensure_current_list_item(&mut self) {
         if self.entries.is_empty() {
             self.entries.push(Vec::new());
             self.checklist_states.push(None);
+            self.item_ranges.push(ItemRange::default());
         }
     }
 
@@ -1177,29 +1416,43 @@ impl ParagraphBuilder {
         }
     }
 
-    fn to_paragraph(node: &ParagraphNode) -> Paragraph {
+    /// Converts nodes to paragraphs, and leaves out those that `keep` returns
+    /// `false` for.
+    fn to_blocks(
+        nodes: &[ParagraphNode],
+        keep: impl Fn(&Paragraph) -> bool,
+    ) -> (Vec<Paragraph>, Vec<SourceBlock>) {
+        let mut paragraphs = Vec::new();
+        let mut blocks = Vec::new();
+        for node in nodes {
+            let (paragraph, mut block) = ParagraphBuilder::to_paragraph(node);
+            if keep(&paragraph) {
+                block.paragraphs = paragraphs.len()..paragraphs.len() + 1;
+                paragraphs.push(paragraph);
+                blocks.push(block);
+            }
+        }
+        (paragraphs, blocks)
+    }
+
+    fn to_paragraph(node: &ParagraphNode) -> (Paragraph, SourceBlock) {
         let borrowed = node.borrow();
-        let children: Vec<Paragraph> = borrowed
-            .children
-            .iter()
-            .map(ParagraphBuilder::to_paragraph)
-            .filter(|child| !is_empty_list(child))
-            .collect();
+        let (children, child_blocks) =
+            ParagraphBuilder::to_blocks(&borrowed.children, |child| !is_empty_list(child));
 
         let mut entries = Vec::new();
         let mut checklist_states = Vec::new();
+        let mut items = Vec::new();
 
         for (idx, entry_nodes) in borrowed.entries.iter().enumerate() {
-            let entry: Vec<Paragraph> = entry_nodes
-                .iter()
-                .map(ParagraphBuilder::to_paragraph)
-                .filter(|child| !is_empty_list(child))
-                .collect();
+            let (entry, blocks) =
+                ParagraphBuilder::to_blocks(entry_nodes, |child| !is_empty_list(child));
 
             if !list_entry_has_meaningful_content(&entry) {
                 continue;
             }
 
+            items.push(source_item(&borrowed.item_ranges[idx], blocks));
             entries.push(entry);
             let state = borrowed.checklist_states.get(idx).copied().unwrap_or(None);
             checklist_states.push(state);
@@ -1209,16 +1462,42 @@ impl ParagraphBuilder {
             || (!checklist_states.is_empty()
                 && checklist_states.iter().all(|state| state.is_some()));
 
-        if is_checklist {
+        let mut block = SourceBlock {
+            range: borrowed.range.clone(),
+            content: borrowed.content_range.clone(),
+            paragraphs: 0..1,
+            inner: Inner::Opaque,
+        };
+        let paragraph = if is_checklist {
             let mut checklist_items = Vec::new();
-            for (entry, state) in entries.into_iter().zip(checklist_states) {
+            let mut checklist_sources = Vec::new();
+            for ((entry, state), mut source) in entries.into_iter().zip(checklist_states).zip(items)
+            {
                 let checked = state.unwrap_or(false);
+                // Everything else is merged into the text or gets lost.
+                let is_simple = matches!(
+                    entry.as_slice(),
+                    [Paragraph::Text { .. }]
+                        | [Paragraph::Text { .. }, Paragraph::Checklist { .. }]
+                );
+                if !is_simple {
+                    source.blocks.clear();
+                }
                 if let Some(item) = ParagraphBuilder::entry_to_checklist_item(entry, checked) {
                     checklist_items.push(item);
+                    checklist_sources.push(source);
                 }
             }
+            block.inner = Inner::Items(checklist_sources);
             Paragraph::new_checklist().with_checklist_items(checklist_items)
         } else {
+            match borrowed.paragraph_type {
+                ParagraphType::Quote => block.inner = Inner::Blocks(child_blocks),
+                ParagraphType::OrderedList | ParagraphType::UnorderedList => {
+                    block.inner = Inner::Items(items);
+                }
+                _ => {}
+            }
             match borrowed.paragraph_type {
                 ParagraphType::Text => Paragraph::new_text().with_content(borrowed.content.clone()),
                 ParagraphType::Header1 => {
@@ -1254,7 +1533,9 @@ impl ParagraphBuilder {
                     Paragraph::new_definition_list().with_definition_items(items)
                 }
             }
-        }
+        };
+        close_open_container(&mut block);
+        (paragraph, block)
     }
 
     /// Converts a [`DefinitionItemBuilder`] into a finished [`DefinitionItem`],
@@ -1271,7 +1552,7 @@ impl ParagraphBuilder {
         let definition = builder
             .definition
             .iter()
-            .map(ParagraphBuilder::to_paragraph)
+            .map(|node| ParagraphBuilder::to_paragraph(node).0)
             .filter(|child| !is_empty_list(child) && paragraph_has_meaningful_content(child))
             .collect::<Vec<Paragraph>>();
 
@@ -1320,6 +1601,228 @@ impl ParagraphBuilder {
         item.content = content;
         Some(item)
     }
+}
+
+/// The source of a list item with the given content.
+fn source_item(item: &ItemRange, blocks: Vec<SourceBlock>) -> SourceItem {
+    let mut source = SourceItem {
+        range: item.range.clone(),
+        content: item.content.clone(),
+        checkbox: item.checkbox.clone(),
+        blocks,
+    };
+    let first = source.blocks.first().map_or(0, |block| block.range.start);
+    let last = source.blocks.last().map_or(0, |block| block.range.end);
+    if source.range.is_empty() {
+        // There is no tag, the content is directly in the list.
+        source.range = first..last;
+        source.content = first..last;
+    } else if last > source.content.end {
+        // Either there is no closing tag, or something follows it that has to be in
+        // an item, but isn't.
+        source.range.end = last;
+        source.content.end = last;
+    }
+    if !are_separate(&source.blocks, &source.content) {
+        source.blocks.clear();
+    }
+    source
+}
+
+/// Fixes the end of a container without a closing tag, and makes sure that all of its
+/// parts are where they should be. Otherwise, it can only be replaced as a whole.
+fn close_open_container(block: &mut SourceBlock) {
+    let end = match &block.inner {
+        Inner::Opaque => return,
+        Inner::Blocks(blocks) => blocks.last().map(|block| block.range.end),
+        Inner::Items(items) => items.last().map(|item| item.range.end),
+    };
+    if let Some(end) = end.filter(|end| *end > block.content.end) {
+        block.content.end = end;
+        block.range.end = block.range.end.max(end);
+    }
+    let is_valid = match &block.inner {
+        Inner::Opaque => true,
+        Inner::Blocks(blocks) => are_separate(blocks, &block.content),
+        Inner::Items(items) => {
+            let mut position = block.content.start;
+            items.iter().all(|item| {
+                let is_valid = position <= item.range.start && item.range.end <= block.content.end;
+                position = item.range.end;
+                is_valid
+            })
+        }
+    };
+    if !is_valid {
+        block.inner = Inner::Opaque;
+    }
+}
+
+/// Whether the blocks are in order and inside of `range`.
+fn are_separate(blocks: &[SourceBlock], range: &Range<usize>) -> bool {
+    let mut position = range.start;
+    blocks.iter().all(|block| {
+        let is_valid = position <= block.range.start && block.range.end <= range.end;
+        position = block.range.end;
+        is_valid
+    })
+}
+
+/// Merges blocks that overlap. This only happens if the HTML isn't valid.
+fn separate_blocks(blocks: Vec<SourceBlock>) -> Vec<SourceBlock> {
+    let mut separate: Vec<SourceBlock> = Vec::with_capacity(blocks.len());
+    for block in blocks {
+        match separate.last_mut() {
+            Some(last) if last.range.end > block.range.start => {
+                last.range.start = last.range.start.min(block.range.start);
+                last.range.end = last.range.end.max(block.range.end);
+                last.content = last.range.clone();
+                last.paragraphs.end = block.paragraphs.end;
+                last.inner = Inner::Opaque;
+            }
+            _ => separate.push(block),
+        }
+    }
+    separate
+}
+
+/// The range without any whitespace at its ends.
+fn trim_range(source: &str, range: Range<usize>) -> Range<usize> {
+    if range.start >= range.end {
+        return range.start..range.start;
+    }
+    let text = &source[range.clone()];
+    let start = range.start + (text.len() - text.trim_start().len());
+    start..(start + text.trim().len())
+}
+
+/// The start and end tags in `source` that have no counterpart.
+fn unbalanced_tags(source: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+    let mut starts: Vec<(String, Range<usize>)> = Vec::new();
+    let mut ends = Vec::new();
+    let mut tokenizer = Tokenizer::new(source);
+    loop {
+        let start = tokenizer.position();
+        let Ok(token) = tokenizer.next_token().map(normalize_void_element) else {
+            break;
+        };
+        let range = start..tokenizer.position();
+        match token {
+            Token::StartElement(element) => {
+                let name = lowercase_name(element.name());
+                if !is_line_break_element(&name) {
+                    starts.push((name, range));
+                }
+            }
+            Token::EndElement(element) => {
+                let name = lowercase_name(element.name());
+                match starts.iter().rposition(|(start, _)| *start == name) {
+                    Some(idx) => {
+                        starts.remove(idx);
+                    }
+                    None => ends.push(range),
+                }
+            }
+            _ => {}
+        }
+    }
+    let starts = starts.into_iter().map(|(_, range)| range).collect();
+    (starts, ends)
+}
+
+/// Leaves out tags at the start and the end of the range that belong to an element
+/// which isn't completely in there.
+fn trim_unbalanced(source: &str, range: Range<usize>) -> Range<usize> {
+    let mut range = trim_range(source, range);
+    let offset = range.start;
+    let (starts, ends) = unbalanced_tags(&source[range.clone()]);
+    for tag in starts {
+        if offset + tag.start == range.start {
+            range = trim_range(source, offset + tag.end..range.end);
+        }
+    }
+    for tag in ends.into_iter().rev() {
+        if offset + tag.end == range.end && offset + tag.start >= range.start {
+            range = trim_range(source, range.start..offset + tag.start);
+        }
+    }
+    range
+}
+
+/// The part of the range that is left without any elements around all of it that
+/// are not part of the document, such as `<span class="a">`.
+fn inside_unknown_elements(source: &str, range: Range<usize>) -> Range<usize> {
+    let mut range = trim_range(source, range);
+    loop {
+        let text = &source[range.clone()];
+        let mut tokenizer = Tokenizer::new(text);
+        let Ok(Token::StartElement(start)) = tokenizer.next_token().map(normalize_void_element)
+        else {
+            return range;
+        };
+        let name = lowercase_name(start.name());
+        if inline_style_for(&name).is_some() || is_line_break_element(&name) {
+            return range;
+        }
+        let Some(end) = text.rfind("</").filter(|_| text.ends_with('>')) else {
+            return range;
+        };
+        let inside = tokenizer.position()..end;
+        let is_pair = lowercase_name(text[end + 2..text.len() - 1].trim()) == name;
+        if !is_pair || inside.start > inside.end {
+            return range;
+        }
+        let (starts, ends) = unbalanced_tags(&text[inside.clone()]);
+        if !starts.is_empty() || !ends.is_empty() {
+            // The two tags don't belong together.
+            return range;
+        }
+        range = trim_range(source, range.start + inside.start..range.start + inside.end);
+    }
+}
+
+/// Elements that never have any content usually lack the slash at their end.
+fn normalize_void_element(token: Token) -> Token {
+    match token {
+        Token::StartElement(start)
+            if matches!(
+                lowercase_name(start.name()).as_str(),
+                "area" | "col" | "embed" | "img" | "input" | "link" | "meta" | "source" | "wbr"
+            ) =>
+        {
+            let raw = start.raw();
+            let raw = raw.strip_suffix('>').unwrap_or(raw);
+            Token::EmptyElement(EmptyElementToken::new(format!("{raw}/>")))
+        }
+        token => token,
+    }
+}
+
+fn is_checkbox(element: &EmptyElementToken) -> bool {
+    lowercase_name(element.name()) == "input"
+        && element
+            .attribute("type")
+            .is_some_and(|value| value.eq_ignore_ascii_case("checkbox"))
+}
+
+fn is_image(element: &EmptyElementToken) -> bool {
+    lowercase_name(element.name()) == "img"
+}
+
+/// The document model has no images, so this looks like a link to it.
+fn image_span(element: &EmptyElementToken) -> Span {
+    let attribute = |name| element.attribute(name).map(decode_html);
+    let target = attribute("src").unwrap_or_default();
+    let text = attribute("alt")
+        .map(|text| collapse_whitespace(&text, true, true))
+        .into_iter()
+        .chain([target.clone(), element.raw().to_string()])
+        .find(|text| !text.trim().is_empty())
+        .unwrap_or_default();
+    Span::new_styled(InlineStyle::Link)
+        .with_children(vec![Span::new_text(text)])
+        .with_link_target(target)
+        .with_raw(SourceFormat::Html, element.raw())
 }
 
 fn list_entry_has_meaningful_content(entry: &[Paragraph]) -> bool {
@@ -1599,6 +2102,24 @@ fn is_block_level(tag: &str) -> bool {
             | "h1"
             | "h2"
             | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "address"
+            | "article"
+            | "aside"
+            | "body"
+            | "details"
+            | "fieldset"
+            | "figcaption"
+            | "figure"
+            | "footer"
+            | "form"
+            | "header"
+            | "main"
+            | "section"
+            | "summary"
+            | "pre"
             | "blockquote"
             | "ul"
             | "ol"

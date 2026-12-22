@@ -3,8 +3,8 @@
 //! For HTML output that preserves table structure, see [`crate::html::write`].
 
 use crate::{
-    ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, ParagraphType, Span,
-    TableCell, TableRow,
+    ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, ParagraphType, SourceFormat,
+    Span, TableCell, TableRow,
 };
 use regex::Regex;
 use std::collections::HashMap;
@@ -46,6 +46,7 @@ pub struct Writer {
     spaces_at_start_regex: Regex,
     spaces_at_end_regex: Regex,
     any_space_regex: Regex,
+    entity_regex: Regex,
 }
 
 impl Default for Writer {
@@ -87,7 +88,21 @@ impl Writer {
             spaces_at_start_regex: Regex::new(r"^ +").unwrap(),
             spaces_at_end_regex: Regex::new(r" +$").unwrap(),
             any_space_regex: Regex::new(r"\s").unwrap(),
+            entity_regex: Regex::new(r"&(#?[0-9A-Za-z]+;)").unwrap(),
         }
+    }
+
+    /// Sets the number of characters after which lines are wrapped.
+    pub(crate) fn with_max_width(mut self, max_width: usize) -> Self {
+        self.max_width = max_width;
+        self
+    }
+
+    /// The source of a span that is written as it is.
+    fn raw_source<'a>(&self, span: &'a Span) -> Option<&'a str> {
+        // FTML doesn't have any markup beyond the document model.
+        let format = self.emit_tables.then_some(SourceFormat::Html)?;
+        span.raw_source(format)
     }
 
     /// Renders the document into a `String` buffer.
@@ -574,6 +589,9 @@ impl Writer {
     }
 
     fn render_span_simple(&self, span: &Span, first: bool, last: bool) -> String {
+        if let Some(source) = self.raw_source(span) {
+            return source.to_string();
+        }
         if span.style == InlineStyle::Link {
             return self.render_link_simple(span, first, last);
         }
@@ -684,6 +702,9 @@ impl Writer {
         first: bool,
         last: bool,
     ) -> io::Result<()> {
+        if let Some(source) = self.raw_source(span) {
+            return writer.write_all(source.as_bytes());
+        }
         if span.style == InlineStyle::Link {
             return self.write_link_span(writer, span, level, first, last);
         }
@@ -784,7 +805,11 @@ impl Writer {
     }
 
     fn encode_entities(&self, text: &str, first: bool, last: bool) -> String {
-        let mut result = text.replace('\u{2005}', "&emsp14;");
+        // An ampersand is only a problem in front of what would be an entity.
+        let mut result = self
+            .entity_regex
+            .replace_all(text, "&amp;$1")
+            .replace('\u{2005}', "&emsp14;");
         result = result.replace('\u{00A0}', "&nbsp;");
 
         // Handle spaces at start/end and multiple spaces
