@@ -113,3 +113,16 @@ fn blank_lines_are_counted_from_the_end_of_the_previous_block() {
         assert_eq!(document.paragraphs.len(), expected, "{source:?}");
     }
 }
+
+#[test]
+fn code_block_in_a_tight_list_item_is_not_part_of_the_text() {
+    let source = "- Text\n  ```\n  code\n  ```\n- <div>\n\n  More\n";
+    let document = markdown::parse(Cursor::new(source)).unwrap();
+    let entries = document.paragraphs[0].entries();
+    let types: Vec<Vec<_>> = entries
+        .iter()
+        .map(|entry| entry.iter().map(|p| p.paragraph_type()).collect())
+        .collect();
+    use tdoc::ParagraphType::{CodeBlock, Text};
+    assert_eq!(types, [vec![Text, CodeBlock], vec![Text, Text]]);
+}
