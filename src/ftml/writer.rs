@@ -145,7 +145,11 @@ impl Writer {
         level: usize,
     ) -> io::Result<()> {
         let paragraph_type = paragraph.paragraph_type();
-        let tag = paragraph_type.html_tag();
+        let tag = match paragraph_type.heading_level() {
+            // There are no deeper headings in FTML.
+            Some(4..) if !self.emit_tables => ParagraphType::Header3.html_tag(),
+            _ => paragraph_type.html_tag(),
+        };
 
         if paragraph_type == ParagraphType::Table {
             return self.write_table_paragraph(writer, paragraph.rows(), level);
@@ -173,7 +177,7 @@ impl Writer {
 
         if paragraph_type.is_leaf() {
             if paragraph_type == ParagraphType::CodeBlock {
-                self.write_code_block_paragraph(writer, paragraph.content(), level)
+                self.write_code_block_paragraph(writer, paragraph, level)
             } else {
                 self.write_leaf_paragraph(writer, paragraph.content(), tag, level)
             }
@@ -228,10 +232,10 @@ impl Writer {
     fn write_code_block_paragraph<W: Write>(
         &self,
         writer: &mut W,
-        content: &[Span],
+        paragraph: &Paragraph,
         level: usize,
     ) -> io::Result<()> {
-        let mut code_text = self.collect_code_text(content);
+        let mut code_text = self.collect_code_text(paragraph.content());
         if !code_text.is_empty() {
             code_text = code_text.replace("\r\n", "\n").replace('\r', "\n");
         }
@@ -239,6 +243,13 @@ impl Writer {
         let needs_newline_after_tag = code_text.is_empty() || !code_text.starts_with('\n');
 
         self.write_indent(writer, level)?;
+        // There is no place for the language in FTML.
+        if let Some(language) = paragraph.language().filter(|_| self.emit_tables) {
+            let class = language_class(language);
+            let code = self.encode_pre_text(code_text.trim_end_matches('\n'));
+            write!(writer, "<pre><code class=\"{class}\">")?;
+            return writeln!(writer, "{code}\n</code></pre>");
+        }
         write!(writer, "<pre>")?;
         if needs_newline_after_tag {
             writeln!(writer)?;
@@ -910,6 +921,19 @@ fn is_empty_leaf(paragraph: &Paragraph) -> bool {
 pub fn write<W: Write>(writer: &mut W, document: &Document) -> io::Result<()> {
     let w = Writer::new();
     w.write(writer, document)
+}
+
+/// The class that tells the language of a code block in HTML. The language itself
+/// is the first word of what is written behind the fence in Markdown.
+pub(crate) fn language_class(language: &str) -> String {
+    let is_separator = |ch: char| ch == ',' || ch.is_whitespace();
+    let language = language.split(is_separator).next().unwrap_or_default();
+    let language = language
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    format!("language-{language}")
 }
 
 #[cfg(test)]

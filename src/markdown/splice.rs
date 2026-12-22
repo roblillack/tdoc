@@ -1,7 +1,7 @@
 //! Writing only those parts of a Markdown file that were edited.
 
 use super::{
-    collect_plain_text, needs_block_separator, write_checklist_items, write_heading,
+    collect_plain_text, language_line, needs_block_separator, write_checklist_items,
     write_paragraph, write_paragraphs,
 };
 use crate::source::{
@@ -48,11 +48,10 @@ impl Syntax for MarkdownSyntax {
                 Paragraph::Checklist { items: old },
                 Paragraph::Checklist { items: new },
             ) => splice_list(source, &block.range, items, old, new),
-            (_, Paragraph::CodeBlock { .. }, Paragraph::CodeBlock { content: new }) => {
-                Ok(splice_code_block(source, &block.range, new))
-            }
-            (_, Paragraph::Text { .. }, Paragraph::Text { content }) if !is_empty(new) => {
-                splice_deep_heading(source, &block.range, content)
+            (_, Paragraph::CodeBlock { .. }, Paragraph::CodeBlock { content, .. }) => {
+                let language =
+                    (old.language() != new.language()).then(|| new.language().unwrap_or_default());
+                Ok(splice_code_block(source, &block.range, language, content))
             }
             _ => Ok(None),
         }
@@ -60,7 +59,7 @@ impl Syntax for MarkdownSyntax {
 
     fn needs_blank_line(
         &self,
-        (previous, previous_source): (&Paragraph, &str),
+        (previous, _): (&Paragraph, &str),
         (_, next_source): (&Paragraph, &str),
     ) -> bool {
         let ends_itself = matches!(
@@ -68,9 +67,12 @@ impl Syntax for MarkdownSyntax {
             Paragraph::Header1 { .. }
                 | Paragraph::Header2 { .. }
                 | Paragraph::Header3 { .. }
+                | Paragraph::Header4 { .. }
+                | Paragraph::Header5 { .. }
+                | Paragraph::Header6 { .. }
                 | Paragraph::CodeBlock { .. }
                 | Paragraph::HorizontalRule
-        ) || deep_heading_marker(previous_source).is_some();
+        );
         // Lists and quotes that would continue one above are told apart by
         // `separator`, or can't have been directly below it to begin with.
         let interrupts_text = [
@@ -128,9 +130,14 @@ fn without_prefix(output: Vec<u8>, prefix: &str) -> io::Result<String> {
     Ok(text)
 }
 
-/// Replaces the content of a fenced code block, but keeps its fences and with
-/// them the name of the language.
-fn splice_code_block(source: &str, range: &Range<usize>, new: &[Span]) -> Option<String> {
+/// Replaces the content of a fenced code block, but keeps its fences. `language` is
+/// only given if it has changed.
+fn splice_code_block(
+    source: &str,
+    range: &Range<usize>,
+    language: Option<&str>,
+    new: &[Span],
+) -> Option<String> {
     let text = &source[range.clone()];
     let fence_char = text.chars().next().filter(|ch| matches!(ch, '`' | '~'))?;
     let fence_len = |line: &str| line.len() - line.trim_start_matches(fence_char).len();
@@ -152,7 +159,16 @@ fn splice_code_block(source: &str, range: &Range<usize>, new: &[Span]) -> Option
 
     let line_break = line_break(source);
     let prefix = line_prefix(source, range.start);
-    let mut output = opening.to_string();
+    let mut output = match language {
+        Some(language) => {
+            let language = language_line(language);
+            if fence_char == '`' && language.contains('`') {
+                return None;
+            }
+            format!("{}{language}", &opening[..fence_len(opening)])
+        }
+        None => opening.to_string(),
+    };
     for line in code.lines() {
         output.push_str(line_break);
         output.push_str(if line.is_empty() {
@@ -165,29 +181,6 @@ fn splice_code_block(source: &str, range: &Range<usize>, new: &[Span]) -> Option
     output.push_str(line_break);
     output.push_str(closing);
     Some(output)
-}
-
-/// The document model has only three levels of headings, the others are read as
-/// text. This returns the `#`s of such a heading.
-fn deep_heading_marker(source: &str) -> Option<&str> {
-    let level = source.len() - source.trim_start_matches('#').len();
-    let is_heading = source[level..].starts_with([' ', '\t']);
-    ((4..=6).contains(&level) && is_heading).then(|| &source[..level])
-}
-
-/// Replaces the text of a heading that has no equivalent in the document model.
-fn splice_deep_heading(
-    source: &str,
-    range: &Range<usize>,
-    new: &[Span],
-) -> io::Result<Option<String>> {
-    let Some(marker) = deep_heading_marker(&source[range.clone()]) else {
-        return Ok(None);
-    };
-    let mut output = Vec::new();
-    write_heading(&mut output, "", marker, new)?;
-    let text = String::from_utf8(output).map_err(io::Error::other)?;
-    Ok(Some(text.trim_end_matches('\n').to_string()))
 }
 
 /// Writes the blocks of a quote or list item, along with everything else that is

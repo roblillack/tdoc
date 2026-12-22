@@ -269,12 +269,16 @@ fn write_paragraph<W: Write>(writer: &mut W, paragraph: &Paragraph) -> std::io::
             write_spans_plain(writer, content)?;
             writeln!(writer)?;
         }
-        Paragraph::Header3 { content } => {
+        // There are no deeper headings.
+        Paragraph::Header3 { content }
+        | Paragraph::Header4 { content }
+        | Paragraph::Header5 { content }
+        | Paragraph::Header6 { content } => {
             write!(writer, "### ")?;
             write_spans_plain(writer, content)?;
             writeln!(writer)?;
         }
-        Paragraph::CodeBlock { content } => {
+        Paragraph::CodeBlock { content, .. } => {
             writeln!(writer, "```")?;
             write_spans_plain(writer, content)?;
             writeln!(writer, "```")?;
@@ -399,10 +403,13 @@ fn write_paragraph_inline<W: Write>(writer: &mut W, paragraph: &Paragraph) -> st
         Paragraph::Text { content }
         | Paragraph::Header1 { content }
         | Paragraph::Header2 { content }
-        | Paragraph::Header3 { content } => {
+        | Paragraph::Header3 { content }
+        | Paragraph::Header4 { content }
+        | Paragraph::Header5 { content }
+        | Paragraph::Header6 { content } => {
             write_spans_plain(writer, content)?;
         }
-        Paragraph::CodeBlock { content } => {
+        Paragraph::CodeBlock { content, .. } => {
             write_spans_plain(writer, content)?;
         }
         _ => {}
@@ -426,7 +433,10 @@ fn write_indented_plain<W: Write>(
         | Paragraph::Header1 { content }
         | Paragraph::Header2 { content }
         | Paragraph::Header3 { content }
-        | Paragraph::CodeBlock { content } => {
+        | Paragraph::Header4 { content }
+        | Paragraph::Header5 { content }
+        | Paragraph::Header6 { content }
+        | Paragraph::CodeBlock { content, .. } => {
             write_indented_lines(writer, indent, &spans_to_plain(content))?;
         }
         Paragraph::Quote { children } => {
@@ -669,7 +679,7 @@ mod tests {
         let parsed = parse(Cursor::new(input)).unwrap();
         assert_eq!(parsed.paragraphs.len(), 1);
         match &parsed.paragraphs[0] {
-            Paragraph::CodeBlock { content } => {
+            Paragraph::CodeBlock { content, .. } => {
                 let text = collect_plain_text_from_spans(content);
                 assert_eq!(text, "fn main() {\n    println!(\"Hello\");\n}\n");
             }

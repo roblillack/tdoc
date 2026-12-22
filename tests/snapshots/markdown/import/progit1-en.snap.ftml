@@ -4083,7 +4083,7 @@ $ git remote add local_proj /opt/git/project.git
   over a network.
 </p>
 
-<p>The Pros</p>
+<h3>The Pros</h3>
 
 <p>
   The pros of file-based repositories are that they’re simple and they use
@@ -4101,7 +4101,7 @@ $ git remote add local_proj /opt/git/project.git
   and they want you to check something out, running a command like <code>git pull /home/john/project</code> is often easier than them pushing to a remote server and you pulling down.
 </p>
 
-<p>The Cons</p>
+<h3>The Cons</h3>
 
 <p>
   The cons of this method are that shared access is generally more difficult to
@@ -4151,7 +4151,7 @@ $ git clone user@server:project.git
   logged in as.
 </p>
 
-<p>The Pros</p>
+<h3>The Pros</h3>
 
 <p>
   The pros of using SSH are many. First, you basically have to use it if you
@@ -4164,7 +4164,7 @@ $ git clone user@server:project.git
   transferring it.
 </p>
 
-<p>The Cons</p>
+<h3>The Cons</h3>
 
 <p>
   The negative aspect of SSH is that you can’t serve anonymous access of your
@@ -4191,7 +4191,7 @@ $ git clone user@server:project.git
   rare.
 </p>
 
-<p>The Pros</p>
+<h3>The Pros</h3>
 
 <p>
   The Git protocol is the fastest transfer protocol available. If you’re
@@ -4202,7 +4202,7 @@ $ git clone user@server:project.git
   authentication overhead.
 </p>
 
-<p>The Cons</p>
+<h3>The Cons</h3>
 
 <p>
   The downside of the Git protocol is the lack of authentication. It’s
@@ -4262,7 +4262,7 @@ $ git clone http://example.com/gitproject.git
   updates to your web site.
 </p>
 
-<p>The Pros</p>
+<h3>The Pros</h3>
 
 <p>
   The upside of using the HTTP protocol is that it’s easy to set up. Running
@@ -4288,7 +4288,7 @@ $ git clone http://example.com/gitproject.git
   corporate firewalls are often set up to allow traffic through this port.
 </p>
 
-<p>The Cons</p>
+<h3>The Cons</h3>
 
 <p>
   The downside of serving your repository over HTTP is that it’s relatively
@@ -4401,7 +4401,7 @@ $ git init --bare --shared
   others, access and permissions can be a bit difficult to arrange.
 </p>
 
-<p>SSH Access</p>
+<h3>SSH Access</h3>
 
 <p>
   If you already have a server to which all your developers have SSH access,
@@ -7060,7 +7060,7 @@ $ git checkout -b sc/ruby_client master
   There are two ways to apply an e-mailed patch: with <code>git apply</code> or with <code>git am</code>.
 </p>
 
-<p>Applying a Patch with apply</p>
+<h3>Applying a Patch with apply</h3>
 
 <p>
   If you received the patch from someone who generated it with the <code>git diff</code> or a Unix <code>diff</code> command, you can apply it with the <code>git apply</code> command. Assuming you saved the patch at <code>/tmp/patch-ruby-client.patch</code>, you can apply the patch like this:
@@ -7097,7 +7097,7 @@ error: ticgit.gemspec: patch does not apply
   if you want.
 </p>
 
-<p>Applying a Patch with am</p>
+<h3>Applying a Patch with am</h3>
 
 <p>
   If the contributor is a Git user and was good enough to use the <code>format-patch</code> command to generate their patch, then your job is easier because the patch
@@ -7405,7 +7405,7 @@ $ git diff master...contrib
   choices, so I’ll cover a few of them.
 </p>
 
-<p>Merging Workflows</p>
+<h3>Merging Workflows</h3>
 
 <p>
   One simple workflow merges your work into your <code>master</code> branch. In this scenario, you have a <code>master</code> branch that contains basically stable code. When you have work in a topic
@@ -7451,7 +7451,7 @@ $ git diff master...contrib
   itself stable for a while, you fast-forward your master branch.
 </p>
 
-<p>Large-Merging Workflows</p>
+<h3>Large-Merging Workflows</h3>
 
 <p>
   The Git project has four long-running branches: <code>master</code>, <code>next</code>, and <code>pu</code> (proposed updates) for new work, and <code>maint</code> for maintenance backports. When new work is introduced by contributors, it’s
@@ -7486,7 +7486,7 @@ $ git diff master...contrib
   workflow to help them vet new contributions.
 </p>
 
-<p>Rebasing and Cherry Picking Workflows</p>
+<h3>Rebasing and Cherry Picking Workflows</h3>
 
 <p>
   Other maintainers prefer to rebase or cherry-pick contributed work on top of
@@ -8047,7 +8047,7 @@ Date:   Fri Nov 7 13:47:59 2008 -0500
   branch?"
 </p>
 
-<p>Double Dot</p>
+<h3>Double Dot</h3>
 
 <p>
   The most common range specification is the double-dot syntax. This basically
@@ -8098,7 +8098,7 @@ $ git log origin/master..HEAD
   the same results as in the previous example by typing <code>git log origin/master..</code> — Git substitutes HEAD if one side is missing.
 </p>
 
-<p>Multiple Points</p>
+<h3>Multiple Points</h3>
 
 <p>
   The double-dot syntax is useful as a shorthand; but perhaps you want to
@@ -8130,7 +8130,7 @@ $ git log refA refB --not refC
   figure out what is in your branches.
 </p>
 
-<p>Triple Dot</p>
+<h3>Triple Dot</h3>
 
 <p>
   The last major range-selection syntax is the triple-dot syntax, which
@@ -8952,7 +8952,7 @@ f3cc40e changed my name a bit
   of some of the things it’s capable of.
 </p>
 
-<p>Removing a File from Every Commit</p>
+<h3>Removing a File from Every Commit</h3>
 
 <p>
   This occurs fairly commonly. Someone accidentally commits a huge binary file
@@ -8983,7 +8983,7 @@ Ref 'refs/heads/master' was rewritten
   outcome is what you really want. To run <code>filter-branch</code> on all your branches, you can pass <code>--all</code> to the command.
 </p>
 
-<p>Making a Subdirectory the New Root</p>
+<h3>Making a Subdirectory the New Root</h3>
 
 <p>
   Suppose you’ve done an import from another source control system and have
@@ -9002,7 +9002,7 @@ Ref 'refs/heads/master' was rewritten
   not affect the subdirectory.
 </p>
 
-<p>Changing E-Mail Addresses Globally</p>
+<h3>Changing E-Mail Addresses Globally</h3>
 
 <p>
   Another common case is that you forgot to run <code>git config</code> to set your name and e-mail address before you started working, or perhaps
@@ -9850,7 +9850,7 @@ $ git config --help
   The manual page for <code>git config</code> lists all the available options in quite a bit of detail.
 </p>
 
-<p>core.editor</p>
+<h3>core.editor</h3>
 
 <p>
   By default, Git uses whatever you’ve set as your default text editor or else
@@ -9867,7 +9867,7 @@ $ git config --global core.editor emacs
   fire up Emacs to edit messages.
 </p>
 
-<p>commit.template</p>
+<h3>commit.template</h3>
 
 <p>
   If you set this to the path of a file on your system, Git will use that file
@@ -9923,7 +9923,7 @@ what happened
   increase the chance of that policy being followed regularly.
 </p>
 
-<p>core.pager</p>
+<h3>core.pager</h3>
 
 <p>
   The core.pager setting determines what pager is used when Git pages output
@@ -9939,7 +9939,7 @@ $ git config --global core.pager ''
   how long it is.
 </p>
 
-<p>user.signingkey</p>
+<h3>user.signingkey</h3>
 
 <p>
   If you’re making signed annotated tags (as discussed in Chapter 2), setting
@@ -9960,7 +9960,7 @@ $ git config --global user.signingkey &lt;gpg-key-id&gt;
 $ git tag -s &lt;tag-name&gt;
 </pre>
 
-<p>core.excludesfile</p>
+<h3>core.excludesfile</h3>
 
 <p>
   You can put patterns in your project’s <code>.gitignore</code> file to have Git not see them as untracked files or try to stage them when
@@ -9970,7 +9970,7 @@ $ git tag -s &lt;tag-name&gt;
   what a <code>.gitignore</code> file would have.
 </p>
 
-<p>help.autocorrect</p>
+<h3>help.autocorrect</h3>
 
 <p>
   This option is available only in Git 1.6.1 and later. If you mistype a
@@ -9998,7 +9998,7 @@ Did you mean this?
   coloring to your preference.
 </p>
 
-<p>color.ui</p>
+<h3>color.ui</h3>
 
 <p>
   Git automatically colors most of its output if you ask it to. You can get
@@ -10022,7 +10022,7 @@ $ git config --global color.ui true
   can instead pass a <code>--color</code> flag to the Git command to force it to use color codes. The <code>color.ui = true</code> setting is almost always what you’ll want to use.
 </p>
 
-<p><code>color.*</code></p>
+<h3><code>color.*</code></h3>
 
 <p>
   If you want to be more specific about which commands are colored and how, Git
@@ -10209,7 +10209,7 @@ $ git config --global merge.tool kdiff3
   these issues.
 </p>
 
-<p>core.autocrlf</p>
+<h3>core.autocrlf</h3>
 
 <p>
   If you’re programming on Windows or using another system but working with
@@ -10257,7 +10257,7 @@ $ git config --global core.autocrlf input
 $ git config --global core.autocrlf false
 </pre>
 
-<p>core.whitespace</p>
+<h3>core.whitespace</h3>
 
 <p>
   Git comes preset to detect and fix some whitespace issues. It can look for
@@ -10317,7 +10317,7 @@ $ git apply --whitespace=fix &lt;patch&gt;
   Git, but there are a few interesting ones you may want to take note of.
 </p>
 
-<p>receive.fsckObjects</p>
+<h3>receive.fsckObjects</h3>
 
 <p>
   By default, Git doesn’t check for consistency all the objects it receives
@@ -10338,7 +10338,7 @@ $ git config --system receive.fsckObjects true
   accepted to make sure faulty clients aren’t introducing corrupt data.
 </p>
 
-<p>receive.denyNonFastForwards</p>
+<h3>receive.denyNonFastForwards</h3>
 
 <p>
   If you rebase commits that you’ve already pushed and then try to push again,
@@ -10363,7 +10363,7 @@ $ git config --system receive.denyNonFastForwards true
   non-fast-forwards to a certain subset of users.
 </p>
 
-<p>receive.denyDeletes</p>
+<h3>receive.denyDeletes</h3>
 
 <p>
   One of the workarounds to the <code>denyNonFastForwards</code> policy is for the user to delete the branch and then push it back up with
@@ -10410,7 +10410,7 @@ $ git config --system receive.denyDeletes true
   some binary files can be diffed — you’ll see how to tell Git which is which.
 </p>
 
-<p>Identifying Binary Files</p>
+<h3>Identifying Binary Files</h3>
 
 <p>
   Some files look like text files but for all intents and purposes are to be
@@ -10441,7 +10441,7 @@ $ git config --system receive.denyDeletes true
 *.pbxproj binary
 </pre>
 
-<p>Diffing Binary Files</p>
+<h3>Diffing Binary Files</h3>
 
 <p>
   In Git, you can use the attributes functionality to effectively diff binary
@@ -10470,7 +10470,7 @@ $ git config --system receive.denyDeletes true
   do this with many binary formats.
 </p>
 
-<p>MS Word files</p>
+<h3>MS Word files</h3>
 
 <p>
   First, you’ll use the described technique to solve one of the most annoying
@@ -10550,7 +10550,7 @@ index c1c8a0a..b93c9e4 100644
   Chapter 3)", which is correct. Works perfectly!
 </p>
 
-<p>OpenDocument Text files</p>
+<h3>OpenDocument Text files</h3>
 
 <p>
   The same approach that we used for MS Word files (<code>*.doc</code>) can be used for OpenDocument Text files (<code>*.odt</code>) created by OpenOffice.org.
@@ -10618,7 +10618,7 @@ chmod +x /usr/local/bin/odt-to-txt
   Now <code>git diff</code> will be able to tell you what changed in <code>.odt</code> files.
 </p>
 
-<p>Image files</p>
+<h3>Image files</h3>
 
 <p>
   Another interesting problem you can solve this way involves diffing image
@@ -10805,7 +10805,7 @@ $ cat date_test.txt
   exporting an archive of your project.
 </p>
 
-<p>export-ignore</p>
+<h3>export-ignore</h3>
 
 <p>
   You can tell Git not to export certain files or directories when generating
@@ -10829,7 +10829,7 @@ test/ export-ignore
   archive.
 </p>
 
-<p>export-subst</p>
+<h3>export-subst</h3>
 
 <p>
   Another thing you can do for your archives is some simple keyword
@@ -10932,7 +10932,7 @@ Merge made by recursive.
   client-side scripts.
 </p>
 
-<p>Committing-Workflow Hooks</p>
+<h3>Committing-Workflow Hooks</h3>
 
 <p>
   The first four hooks have to do with the committing process. The <code>pre-commit</code> hook is run first, before you even type in a commit message. It’s used to
@@ -10981,7 +10981,7 @@ Merge made by recursive.
   or modified by them at any time.
 </p>
 
-<p>E-mail Workflow Hooks</p>
+<h3>E-mail Workflow Hooks</h3>
 
 <p>
   You can set up three client-side hooks for an e-mail-based workflow. They’re
@@ -11009,7 +11009,7 @@ Merge made by recursive.
   that you’ve done so. You can’t stop the patching process with this script.
 </p>
 
-<p>Other Client Hooks</p>
+<h3>Other Client Hooks</h3>
 
 <p>
   The <code>pre-rebase</code> hook runs before you rebase anything and can halt the process by exiting
@@ -11044,7 +11044,7 @@ Merge made by recursive.
   policy that’s as complex as you wish.
 </p>
 
-<p>pre-receive and post-receive</p>
+<h3>pre-receive and post-receive</h3>
 
 <p>
   The first script to run when handling a push from a client is <code>pre-receive</code>. It takes a list of references that are being pushed from stdin; if it exits
@@ -11064,7 +11064,7 @@ Merge made by recursive.
   long time.
 </p>
 
-<p>update</p>
+<h3>update</h3>
 
 <p>
   The update script is very similar to the <code>pre-receive</code> script, except that it’s run once for each branch the pusher is trying to
@@ -11122,7 +11122,7 @@ user    = ENV['USER']
 puts "Enforcing Policies... \n(#{refname}) (#{oldrev[0,6]}) (#{newrev[0,6]})"
 </pre>
 
-<p>Enforcing a Specific Commit-Message Format</p>
+<h3>Enforcing a Specific Commit-Message Format</h3>
 
 <p>
   Your first challenge is to enforce that each commit message must adhere to a
@@ -11213,7 +11213,7 @@ check_message_format
   don’t adhere to your rule.
 </p>
 
-<p>Enforcing a User-Based ACL System</p>
+<h3>Enforcing a User-Based ACL System</h3>
 
 <p>
   Suppose you want to add a mechanism that uses an access control list (ACL)
@@ -11349,7 +11349,7 @@ check_directory_perms
   modified files outside of their designated paths.
 </p>
 
-<p>Enforcing Fast-Forward-Only Pushes</p>
+<h3>Enforcing Fast-Forward-Only Pushes</h3>
 
 <p>
   The only thing left is to enforce fast-forward-only pushes. To do so, you can
@@ -12127,7 +12127,7 @@ Resetting to the latest refs/remotes/trunk
   branches in Subversion using <code>git svn</code>.
 </p>
 
-<p>Creating a New SVN Branch</p>
+<h3>Creating a New SVN Branch</h3>
 
 <p>
   To create a new branch in Subversion, you run <code>git svn branch [branchname]</code>:
@@ -12196,7 +12196,7 @@ $ git branch opera remotes/opera
   Here are a few commands that give you what Subversion used to.
 </p>
 
-<p>SVN Style History</p>
+<h3>SVN Style History</h3>
 
 <p>
   If you’re used to Subversion and want to see your history in SVN output
@@ -12229,7 +12229,7 @@ updated the changelog
   last known state of the commits on the Subversion server.
 </p>
 
-<p>SVN Annotation</p>
+<h3>SVN Annotation</h3>
 
 <p>
   Much as the <code>git svn log</code> command simulates the <code>svn log</code> command offline, you can get the equivalent of <code>svn annotate</code> by running <code>git svn blame [FILE]</code>. The output looks like this:
@@ -12256,7 +12256,7 @@ $ git svn blame README.txt
   pushed to Subversion in the meantime.
 </p>
 
-<p>SVN Server Information</p>
+<h3>SVN Server Information</h3>
 
 <p>
   You can also get the same sort of information that <code>svn info</code> gives you by running <code>git svn info</code>:
@@ -12296,7 +12296,7 @@ else
 fi
 </pre>
 
-<p>Ignoring What Subversion Ignores</p>
+<h3>Ignoring What Subversion Ignores</h3>
 
 <p>
   If you clone a Subversion repository that has <code>svn:ignore</code> properties set anywhere, you’ll likely want to set corresponding <code>.gitignore</code> files so you don’t accidentally commit files that you shouldn’t. <code>git svn</code> has two commands to help with this issue. The first is <code>git svn create-ignore</code>, which automatically creates corresponding <code>.gitignore</code> files for you so your next commit can include them.
@@ -14277,7 +14277,7 @@ walk a11bef06a3f659402fe7563abf99ad00de2209e6
   data and a pair for downloading data.
 </p>
 
-<p>Uploading Data</p>
+<h3>Uploading Data</h3>
 
 <p>
   To upload data to a remote process, Git uses the <code>send-pack</code> and <code>receive-pack</code> processes. The <code>send-pack</code> process runs on the client and connects to a <code>receive-pack</code> process on the remote side.
@@ -14339,7 +14339,7 @@ $ ssh -x git@github.com "git-receive-pack 'schacon/simplegit-progit.git'"
 000Aunpack ok
 </pre>
 
-<p>Downloading Data</p>
+<h3>Downloading Data</h3>
 
 <p>
   When you download data, the <code>fetch-pack</code> and <code>upload-pack</code> processes are involved. The client initiates a <code>fetch-pack</code> process that connects to an <code>upload-pack</code> process on the remote side to negotiate what data will be transferred down.

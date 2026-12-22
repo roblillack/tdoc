@@ -45,7 +45,7 @@ Usage
   
   > Output goes to the pager unless `--output` is given.
   
-  ```
+  ```rust
   println!("hello");
   ```
   

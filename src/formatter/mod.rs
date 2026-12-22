@@ -337,7 +337,12 @@ impl<W: Write> Formatter<W> {
             let paragraph_type = paragraph.paragraph_type();
             let flushed_links = if matches!(
                 paragraph_type,
-                ParagraphType::Header1 | ParagraphType::Header2 | ParagraphType::Header3
+                ParagraphType::Header1
+                    | ParagraphType::Header2
+                    | ParagraphType::Header3
+                    | ParagraphType::Header4
+                    | ParagraphType::Header5
+                    | ParagraphType::Header6
             ) {
                 self.flush_pending_links(blank_line_prefix)?
             } else {
@@ -443,6 +448,9 @@ impl<W: Write> Formatter<W> {
             }
             ParagraphType::Header3 => {
                 self.write_header3_paragraph(paragraph.content(), prefix)?;
+            }
+            ParagraphType::Header4 | ParagraphType::Header5 | ParagraphType::Header6 => {
+                self.write_lower_header_paragraph(paragraph.content(), prefix)?;
             }
             ParagraphType::Text => {
                 self.write_text_paragraph(paragraph.content(), prefix, continuation_prefix)?;
@@ -1157,6 +1165,7 @@ impl<W: Write> Formatter<W> {
             ParagraphType::Header1 => 3,
             ParagraphType::Header2 => 3,
             ParagraphType::Header3 => 2,
+            ParagraphType::Header4 | ParagraphType::Header5 | ParagraphType::Header6 => 2,
             ParagraphType::HorizontalRule => 2,
             _ => match previous_type {
                 Some(_) => 1,
@@ -1170,6 +1179,7 @@ impl<W: Write> Formatter<W> {
             ParagraphType::Header1 => 3,
             ParagraphType::Header2 => 2,
             ParagraphType::Header3 => 1,
+            ParagraphType::Header4 | ParagraphType::Header5 | ParagraphType::Header6 => 1,
             ParagraphType::HorizontalRule => 2,
             _ => 0,
         }
@@ -1263,6 +1273,17 @@ impl<W: Write> Formatter<W> {
         writeln!(self.writer)?;
 
         Ok(())
+    }
+
+    /// Headings from level 4 on are only bold.
+    fn write_lower_header_paragraph(
+        &mut self,
+        spans: &[Span],
+        prefix: &str,
+    ) -> std::io::Result<()> {
+        let (bold_text, _) = self.render_heading_text(spans)?;
+        self.write_wrapped_text(&[bold_text], prefix, prefix)?;
+        writeln!(self.writer)
     }
 
     fn write_text_paragraph(

@@ -655,6 +655,6 @@ fn code_blocks_keep_their_fences() {
     // The code would end at its second line.
     assert_eq!(
         replace("a\n~~~~~\n"),
-        "- a\n\n  ```\n  a\n  ~~~~~\n  ```\n\nEnd\n"
+        "- a\n\n  ```rust {x=1}\n  a\n  ~~~~~\n  ```\n\nEnd\n"
     );
 }

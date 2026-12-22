@@ -9,6 +9,7 @@ use super::{
     inside_unknown_elements, is_block_level, is_empty_list, list_entry_has_meaningful_content,
     lowercase_name, paragraph_has_meaningful_content,
 };
+use crate::ftml::writer::language_class;
 use crate::ftml::Writer;
 use crate::source::{
     line_break, plan, similarity, text_similarity, Inner, Op, SourceBlock, SourceDocument,
@@ -275,22 +276,39 @@ fn splice_block(
         ) if !items.is_empty() => splice_items(source, content.clone(), items, old, new)?,
         (_, Paragraph::CodeBlock { .. }, _) => {
             // Often, there is another element inside, which tells the language.
-            let rendered = render(new, "", MAX_WIDTH, line_break(source))?;
+            let old_language = old.language().map(language_class);
+            let new_language = new.language().map(language_class);
+            let has_changed = old_language != new_language;
+            let plain = new.clone().with_language(None);
+            let rendered = render(&plain, "", MAX_WIDTH, line_break(source))?;
             let code = inner_text(&rendered);
             let inside = &source[content.clone()];
             let opening = inside.find('>').map_or("", |at| &inside[..=at]);
             let has_code = opening.starts_with("<code") && inside.trim_end().ends_with("</code>");
-            if has_code {
+            if has_code || (has_changed && old_language.is_none()) {
                 // The line break after `<pre>` is not a part of the text there.
                 let code = code.strip_prefix(line_break(source)).unwrap_or(code);
                 let code = code.strip_suffix(line_break(source)).unwrap_or(code);
-                let old_code = &inside[opening.len()..inside.trim_end().len() - "</code>".len()];
+                let old_code = match has_code {
+                    true => &inside[opening.len()..inside.trim_end().len() - "</code>".len()],
+                    false => inside,
+                };
                 let end = if old_code.ends_with('\n') && !code.ends_with('\n') {
                     line_break(source)
                 } else {
                     ""
                 };
+                let opening = if has_code { opening } else { "<code>" };
+                let opening = match (&old_language, &new_language) {
+                    (None, Some(class)) => add_class(opening, class),
+                    (Some(old), _) if has_changed => {
+                        replace_class(opening, old, new_language.as_deref())
+                    }
+                    _ => opening.to_string(),
+                };
                 format!("{opening}{code}{end}</code>")
+            } else if old.content() == new.content() {
+                inside.to_string()
             } else {
                 code.to_string()
             }
@@ -301,9 +319,15 @@ fn splice_block(
             inner_text(&rendered).to_string()
         }
     };
+    let mut start = source[block.range.start..content.start].to_string();
+    if let (Some(old), new) = (old.language(), new.language()) {
+        if Some(old) != new {
+            let new = new.map(language_class);
+            start = replace_class(&start, &language_class(old), new.as_deref());
+        }
+    }
     Ok(format!(
-        "{}{text}{}",
-        &source[block.range.start..content.start],
+        "{start}{text}{}",
         &source[content.end..block.range.end]
     ))
 }
@@ -321,6 +345,30 @@ fn rewrap(source: &str, range: Range<usize>, new: &Paragraph, indent: &str) -> i
     };
     let rendered = render(new, indent, width, line_break(source))?;
     Ok(format!("{start}{}{end}", inner_text(&rendered).trim()))
+}
+
+/// Adds a class to the tag at the start of some source.
+fn add_class(tag: &str, class: &str) -> String {
+    if let Some(at) = tag.find("class=\"") {
+        let at = at + "class=\"".len();
+        return format!("{}{class} {}", &tag[..at], &tag[at..]);
+    }
+    let end = tag.find('>').unwrap_or(tag.len());
+    format!("{} class=\"{class}\"{}", &tag[..end], &tag[end..])
+}
+
+/// Replaces a class of a tag, if it has it, or removes it.
+fn replace_class(tag: &str, old: &str, new: Option<&str>) -> String {
+    let Some(at) = tag.find(old) else {
+        return tag.to_string();
+    };
+    let (start, end) = (&tag[..at], &tag[at + old.len()..]);
+    match new {
+        Some(new) => format!("{start}{new}{end}"),
+        None => format!("{start}{}", end.trim_start_matches(' '))
+            .replace(" class=\"\"", "")
+            .replace(" \">", "\">"),
+    }
 }
 
 /// What is between the first and the last tag.
@@ -385,7 +433,10 @@ fn each_raw_source(paragraphs: &mut [Paragraph], f: &mut dyn FnMut(&mut String))
             | Paragraph::Header1 { content }
             | Paragraph::Header2 { content }
             | Paragraph::Header3 { content }
-            | Paragraph::CodeBlock { content } => in_spans(content, f),
+            | Paragraph::Header4 { content }
+            | Paragraph::Header5 { content }
+            | Paragraph::Header6 { content }
+            | Paragraph::CodeBlock { content, .. } => in_spans(content, f),
             Paragraph::Quote { children } => each_raw_source(children, f),
             Paragraph::OrderedList { entries } | Paragraph::UnorderedList { entries } => {
                 entries

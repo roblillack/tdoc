@@ -74,9 +74,8 @@ expression: html
       <p>Output goes to the pager unless <code>--output</code> is given.</p>
     </blockquote>
 
-    <pre>
-println!("hello");
-</pre>
+    <pre><code class="language-rust">println!("hello");
+</code></pre>
 
     <p>That is the whole interface.</p>
   </dd>

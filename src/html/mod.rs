@@ -409,6 +409,9 @@ impl<'a> Parser<'a> {
                 Some(_) => node.range.start..node.content_range.end,
                 None => node.content_range.clone(),
             };
+            if para_type == ParagraphType::CodeBlock {
+                node.language = code_language(&self.source[node.range.clone()]);
+            }
         }
 
         if para_type != ParagraphType::CodeBlock {
@@ -432,6 +435,9 @@ impl<'a> Parser<'a> {
                 ParagraphType::Header1
                     | ParagraphType::Header2
                     | ParagraphType::Header3
+                    | ParagraphType::Header4
+                    | ParagraphType::Header5
+                    | ParagraphType::Header6
                     | ParagraphType::CodeBlock
             )
         {
@@ -1318,6 +1324,8 @@ struct ItemRange {
 #[derive(Debug)]
 struct ParagraphBuilder {
     paragraph_type: ParagraphType,
+    /// The language of a code block.
+    language: Option<String>,
     children: Vec<ParagraphNode>,
     content: Vec<Span>,
     entries: Vec<Vec<ParagraphNode>>,
@@ -1336,6 +1344,7 @@ impl ParagraphBuilder {
     fn new(paragraph_type: ParagraphType) -> Self {
         Self {
             paragraph_type,
+            language: None,
             children: Vec::new(),
             content: Vec::new(),
             entries: Vec::new(),
@@ -1509,9 +1518,18 @@ impl ParagraphBuilder {
                 ParagraphType::Header3 => {
                     Paragraph::new_header3().with_content(borrowed.content.clone())
                 }
-                ParagraphType::CodeBlock => {
-                    Paragraph::new_code_block().with_content(borrowed.content.clone())
+                ParagraphType::Header4 => {
+                    Paragraph::new_header4().with_content(borrowed.content.clone())
                 }
+                ParagraphType::Header5 => {
+                    Paragraph::new_header5().with_content(borrowed.content.clone())
+                }
+                ParagraphType::Header6 => {
+                    Paragraph::new_header6().with_content(borrowed.content.clone())
+                }
+                ParagraphType::CodeBlock => Paragraph::new_code_block()
+                    .with_language(borrowed.language.as_deref())
+                    .with_content(borrowed.content.clone()),
                 ParagraphType::Quote => Paragraph::new_quote().with_children(children),
                 ParagraphType::OrderedList => Paragraph::new_ordered_list().with_entries(entries),
                 ParagraphType::UnorderedList => {
@@ -1576,7 +1594,12 @@ impl ParagraphBuilder {
                 | Paragraph::Header1 { content: mut spans }
                 | Paragraph::Header2 { content: mut spans }
                 | Paragraph::Header3 { content: mut spans }
-                | Paragraph::CodeBlock { content: mut spans } => {
+                | Paragraph::Header4 { content: mut spans }
+                | Paragraph::Header5 { content: mut spans }
+                | Paragraph::Header6 { content: mut spans }
+                | Paragraph::CodeBlock {
+                    content: mut spans, ..
+                } => {
                     if spans.is_empty() {
                         continue;
                     }
@@ -1846,7 +1869,12 @@ fn paragraph_has_meaningful_content(paragraph: &Paragraph) -> bool {
         | Paragraph::Header1 { content }
         | Paragraph::Header2 { content }
         | Paragraph::Header3 { content }
-        | Paragraph::CodeBlock { content } => content.iter().any(|span| !span.is_content_empty()),
+        | Paragraph::Header4 { content }
+        | Paragraph::Header5 { content }
+        | Paragraph::Header6 { content }
+        | Paragraph::CodeBlock { content, .. } => {
+            content.iter().any(|span| !span.is_content_empty())
+        }
         Paragraph::Quote { children } => children.iter().any(paragraph_has_meaningful_content),
         Paragraph::OrderedList { entries } | Paragraph::UnorderedList { entries } => entries
             .iter()
@@ -2074,12 +2102,37 @@ fn paragraph_type_for(tag: &str) -> Option<ParagraphType> {
         "h1" => Some(ParagraphType::Header1),
         "h2" => Some(ParagraphType::Header2),
         "h3" => Some(ParagraphType::Header3),
+        "h4" => Some(ParagraphType::Header4),
+        "h5" => Some(ParagraphType::Header5),
+        "h6" => Some(ParagraphType::Header6),
         "pre" => Some(ParagraphType::CodeBlock),
         "blockquote" => Some(ParagraphType::Quote),
         "ul" => Some(ParagraphType::UnorderedList),
         "ol" => Some(ParagraphType::OrderedList),
         _ => None,
     }
+}
+
+/// The language of a `<pre>` element. It is part of the class of the element, or of
+/// the `<code>` element at its start.
+fn code_language(source: &str) -> Option<String> {
+    let mut rest = source.trim_start();
+    for element in ["<pre", "<code"] {
+        let name = rest.get(..element.len())?;
+        if !name.eq_ignore_ascii_case(element) {
+            return None;
+        }
+        let end = rest.find('>')?;
+        let is_separator = |ch: char| ch.is_whitespace() || matches!(ch, '"' | '\'' | '=');
+        let class = rest[..end]
+            .split(is_separator)
+            .find_map(|class| class.strip_prefix("language-"));
+        if let Some(language) = class.filter(|language| !language.is_empty()) {
+            return Some(decode_html(language.to_string()));
+        }
+        rest = rest[end + 1..].trim_start();
+    }
+    None
 }
 
 fn inline_style_for(tag: &str) -> Option<InlineStyle> {
