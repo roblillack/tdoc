@@ -83,10 +83,9 @@ pub fn parse_without_metadata<R: Read>(mut reader: R) -> crate::Result<Document>
 fn build_document(content: &str, options: Options) -> Document {
     let mut builder = MarkdownBuilder::new();
 
-    // End offset (into `content`) of the most recent event that maps to real
-    // source characters — i.e. any leaf/content event as opposed to a block
-    // container's Start/End. This marks where the previous block's content
-    // stops so we can count the blank lines that follow it.
+    // End offset (into `content`) of the source text covered so far. This marks
+    // where the previous block's content stops so we can count the blank lines
+    // that follow it.
     let mut last_content_end = 0usize;
 
     for (event, range) in Parser::new_ext(content, options).into_offset_iter() {
@@ -112,26 +111,30 @@ fn build_document(content: &str, options: Options) -> Document {
                     // paragraphs.
                     let gap = &content[last_content_end..range.start];
                     let segments: Vec<&str> = gap.split('\n').collect();
-                    let blank_lines = segments
+                    let lines = segments
                         .get(1..segments.len().saturating_sub(1))
-                        .unwrap_or(&[])
-                        .iter()
-                        .filter(|line| line.trim().is_empty())
-                        .count();
+                        .unwrap_or(&[]);
                     // Canonical spacing between two blocks is a single blank
                     // line. Every additional pair of blank lines is one empty
                     // paragraph the author left between the blocks. Odd counts
-                    // are normalized down (they collapse on the next save).
-                    for _ in 0..(blank_lines.saturating_sub(1) / 2) {
+                    // are normalized down (they collapse on the next save). Runs
+                    // are measured one by one, as the blank lines on either side
+                    // of a link reference definition do not add up.
+                    let empty_paragraphs: usize = lines
+                        .split(|line| !line.trim().is_empty())
+                        .map(|run| run.len().saturating_sub(1) / 2)
+                        .sum();
+                    for _ in 0..empty_paragraphs {
                         builder.push_empty_paragraph();
                     }
                 }
             }
-            Event::End(_) => {}
+            // An end event counts as well: a block may hold nothing that emits a
+            // content event, such as an image without alt text. Ranges can reach
+            // into the blank lines that follow, which are not content.
             _ => {
-                if range.end > last_content_end {
-                    last_content_end = range.end;
-                }
+                let block_end = range.start + content[range.clone()].trim_end().len();
+                last_content_end = last_content_end.max(block_end);
             }
         }
         builder.handle_event(event);
@@ -1265,25 +1268,19 @@ fn write_paragraph<W: Write>(
     match paragraph {
         Paragraph::Text { content } => {
             let content = render_spans_to_string(content)?;
-            write_wrapped_lines(writer, prefix, continuation_prefix, &content, true)?;
+            write_wrapped_lines(writer, prefix, continuation_prefix, &content)?;
         }
         Paragraph::CodeBlock { content } => {
             write_code_block(writer, prefix, continuation_prefix, content)?;
         }
         Paragraph::Header1 { content } => {
-            let content = render_spans_to_string(content)?;
-            let first_prefix = format!("{}# ", prefix);
-            write_wrapped_lines(writer, &first_prefix, continuation_prefix, &content, false)?;
+            write_heading(writer, prefix, "#", content)?;
         }
         Paragraph::Header2 { content } => {
-            let content = render_spans_to_string(content)?;
-            let first_prefix = format!("{}## ", prefix);
-            write_wrapped_lines(writer, &first_prefix, continuation_prefix, &content, false)?;
+            write_heading(writer, prefix, "##", content)?;
         }
         Paragraph::Header3 { content } => {
-            let content = render_spans_to_string(content)?;
-            let first_prefix = format!("{}### ", prefix);
-            write_wrapped_lines(writer, &first_prefix, continuation_prefix, &content, false)?;
+            write_heading(writer, prefix, "###", content)?;
         }
         Paragraph::Quote { children } => {
             let quote_prefix = format!("{}> ", prefix);
@@ -1366,7 +1363,7 @@ fn write_definition_list<W: Write>(
             // A term starts a line in block context, so a leading `-`, `#`, `>`
             // or `1.` has to be escaped — otherwise it reparses as a list,
             // heading or quote and the definition list falls apart.
-            write_wrapped_lines(writer, term_prefix, continuation_prefix, &content, true)?;
+            write_wrapped_lines(writer, term_prefix, continuation_prefix, &content)?;
         }
 
         // The definition is a single description however many blocks it holds:
@@ -1483,7 +1480,7 @@ fn write_checklist_items<W: Write>(
         let content = render_spans_to_string(&item.content)?;
         let first_prefix = format!("{}- [{}] ", prefix, marker);
         let continuation = format!("{}{}", continuation_prefix, " ".repeat(6));
-        write_wrapped_lines(writer, &first_prefix, &continuation, &content, true)?;
+        write_wrapped_lines(writer, &first_prefix, &continuation, &content)?;
 
         if !item.children.is_empty() {
             let child_prefix = format!("{}  ", prefix);
@@ -1754,12 +1751,26 @@ fn move_content_into(target: &mut Span, span: &mut Span) {
     target.children.append(&mut span.children);
 }
 
+/// Writes an ATX heading. A heading ends with its line, so unlike other text it
+/// is never wrapped, and a hard break inside it degrades to a space: anything
+/// moved to a second line would leave the heading and become a block of its own.
+fn write_heading<W: Write>(
+    writer: &mut W,
+    prefix: &str,
+    marker: &str,
+    spans: &[Span],
+) -> std::io::Result<()> {
+    let content = render_spans_to_string(spans)?
+        .replace("\\\n", " ")
+        .replace('\n', " ");
+    writeln!(writer, "{}{} {}", prefix, marker, content)
+}
+
 fn write_wrapped_lines<W: Write>(
     writer: &mut W,
     first_prefix: &str,
     continuation_prefix: &str,
     content: &str,
-    block_context: bool,
 ) -> std::io::Result<()> {
     let mut wrote_line = false;
 
@@ -1770,12 +1781,7 @@ fn write_wrapped_lines<W: Write>(
             continuation_prefix
         };
 
-        for line in wrap_single_line(
-            raw_line,
-            prefix_for_line,
-            continuation_prefix,
-            block_context,
-        ) {
+        for line in wrap_single_line(raw_line, prefix_for_line, continuation_prefix) {
             if wrote_line {
                 writeln!(writer)?;
             }
@@ -1788,12 +1794,7 @@ fn write_wrapped_lines<W: Write>(
     Ok(())
 }
 
-fn wrap_single_line(
-    line: &str,
-    first_prefix: &str,
-    continuation_prefix: &str,
-    block_context: bool,
-) -> Vec<String> {
+fn wrap_single_line(line: &str, first_prefix: &str, continuation_prefix: &str) -> Vec<String> {
     let mut lines = Vec::new();
     let mut current_line = String::new();
     current_line.push_str(first_prefix);
@@ -1843,7 +1844,7 @@ fn wrap_single_line(
             pending_whitespace.clear();
         }
 
-        let rendered = if block_context && at_line_content_start {
+        let rendered = if at_line_content_start {
             escape_block_start_token(token)
         } else {
             Cow::Borrowed(token)
