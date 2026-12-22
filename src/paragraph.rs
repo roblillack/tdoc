@@ -1,6 +1,8 @@
 //! Paragraph primitives that make up the [`Document`](crate::Document) tree.
 
-use crate::Span;
+use crate::metadata::Metadata;
+use crate::{InlineStyle, Span};
+use std::borrow::Cow;
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +149,96 @@ impl ParagraphType {
     }
 }
 
+/// What kind of alert a block quote is.
+///
+/// Alerts are written as `> [!NOTE]` in Markdown, and called admonitions in AsciiDoc.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum AlertKind {
+    Note,
+    Tip,
+    Important,
+    Warning,
+    Caution,
+    /// Any other kind. Some programs have more of them, or let people add their own.
+    /// Use [`AlertKind::from_name`] to get one, which makes sure that the name is
+    /// valid and in upper case.
+    Other(String),
+}
+
+impl AlertKind {
+    /// The kinds that are supported by most programs.
+    pub const ALL: [AlertKind; 5] = [
+        AlertKind::Note,
+        AlertKind::Tip,
+        AlertKind::Important,
+        AlertKind::Warning,
+        AlertKind::Caution,
+    ];
+
+    /// Finds the kind with the given name, regardless of its case. Names consist of
+    /// ASCII letters, digits and hyphens. Returns `None` for everything else.
+    ///
+    /// ```
+    /// use tdoc::AlertKind;
+    ///
+    /// assert_eq!(AlertKind::from_name("tip"), Some(AlertKind::Tip));
+    /// assert_eq!(AlertKind::from_name("Bug").unwrap().name(), "BUG");
+    /// assert_eq!(AlertKind::from_name("a b"), None);
+    /// ```
+    pub fn from_name(name: &str) -> Option<Self> {
+        let is_valid = |ch: char| ch.is_ascii_alphanumeric() || ch == '-';
+        if name.is_empty() || !name.chars().all(is_valid) {
+            return None;
+        }
+        let name = name.to_ascii_uppercase();
+        let known = Self::ALL.into_iter().find(|kind| kind.name() == name);
+        Some(known.unwrap_or(AlertKind::Other(name)))
+    }
+
+    /// The name in upper case, such as `NOTE`.
+    pub fn name(&self) -> &str {
+        match self {
+            AlertKind::Note => "NOTE",
+            AlertKind::Tip => "TIP",
+            AlertKind::Important => "IMPORTANT",
+            AlertKind::Warning => "WARNING",
+            AlertKind::Caution => "CAUTION",
+            AlertKind::Other(name) => name,
+        }
+    }
+
+    /// The name as it is shown to people, such as `Note`.
+    pub fn title(&self) -> String {
+        let name = self.name();
+        let mut chars = name.chars();
+        chars.next().map_or_else(String::new, |first| {
+            first
+                .to_uppercase()
+                .chain(chars.flat_map(char::to_lowercase))
+                .collect()
+        })
+    }
+}
+
+impl AlertKind {
+    /// Like [`AlertKind::title`], but the metadata of the document can set another title
+    /// with `note-caption` and the like, which is how it's done in AsciiDoc.
+    pub fn title_in(&self, metadata: Option<&Metadata>) -> String {
+        let key = format!("{}-caption", self.name().to_ascii_lowercase());
+        metadata
+            .and_then(|metadata| metadata.get(&key)?.as_str())
+            .map(str::trim)
+            .filter(|caption| !caption.is_empty())
+            .map_or_else(|| self.title(), str::to_string)
+    }
+}
+
+impl fmt::Display for AlertKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.title())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 /// A node in the document tree representing text, lists, headings, or quotes.
 ///
@@ -199,7 +291,11 @@ pub enum Paragraph {
     /// A checklist paragraph with checklist items.
     Checklist { items: Vec<ChecklistItem> },
     /// A block quote paragraph that contains nested paragraphs.
-    Quote { children: Vec<Paragraph> },
+    Quote {
+        /// What kind of alert this is, if it is one: a note, a warning, and so on.
+        alert: Option<AlertKind>,
+        children: Vec<Paragraph>,
+    },
     /// A table paragraph composed of rows of cells.
     Table { rows: Vec<TableRow> },
     /// A horizontal rule / thematic break. Carries no content.
@@ -321,8 +417,22 @@ impl Paragraph {
     /// Convenience constructor for [`ParagraphType::Quote`].
     pub fn new_quote() -> Self {
         Self::Quote {
+            alert: None,
             children: Vec::new(),
         }
+    }
+
+    /// Creates a block quote that is an alert.
+    ///
+    /// ```
+    /// use tdoc::{AlertKind, Paragraph, ParagraphType};
+    ///
+    /// let alert = Paragraph::new_alert(AlertKind::Warning);
+    /// assert_eq!(alert.paragraph_type(), ParagraphType::Quote);
+    /// assert_eq!(alert.alert(), Some(&AlertKind::Warning));
+    /// ```
+    pub fn new_alert(kind: AlertKind) -> Self {
+        Self::new_quote().with_alert(Some(kind))
     }
 
     /// Convenience constructor for [`ParagraphType::Table`].
@@ -439,10 +549,41 @@ impl Paragraph {
         }
     }
 
+    /// Returns what kind of alert a block quote is, if it is one.
+    pub fn alert(&self) -> Option<&AlertKind> {
+        match self {
+            Paragraph::Quote { alert, .. } => alert.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Turns a block quote into an alert, or back into a plain one.
+    pub fn with_alert(self, alert: Option<AlertKind>) -> Self {
+        match self {
+            Paragraph::Quote { children, .. } => Paragraph::Quote { alert, children },
+            _ => panic!("only block quotes can be alerts"),
+        }
+    }
+
+    /// The child paragraphs of a block quote. Those of an alert have its title in
+    /// front of them, for formats that have no other way to show what it is.
+    /// See [`AlertKind::title_in`] for what the metadata is needed for.
+    pub fn children_with_alert_title(&self, metadata: Option<&Metadata>) -> Cow<'_, [Paragraph]> {
+        let children = self.children();
+        let Some(alert) = self.alert() else {
+            return Cow::Borrowed(children);
+        };
+        let title = Span::new_styled(InlineStyle::Bold)
+            .with_children(vec![Span::new_text(alert.title_in(metadata))]);
+        let mut output = vec![Paragraph::new_text().with_content(vec![title])];
+        output.extend_from_slice(children);
+        Cow::Owned(output)
+    }
+
     /// Returns the child paragraphs for quote nodes (or an empty slice).
     pub fn children(&self) -> &[Paragraph] {
         match self {
-            Paragraph::Quote { children } => children,
+            Paragraph::Quote { children, .. } => children,
             _ => &[],
         }
     }
@@ -450,7 +591,7 @@ impl Paragraph {
     /// Returns mutable child paragraphs for quote nodes.
     pub fn children_mut(&mut self) -> &mut Vec<Paragraph> {
         match self {
-            Paragraph::Quote { children } => children,
+            Paragraph::Quote { children, .. } => children,
             _ => panic!("only block quotes hold child paragraphs"),
         }
     }
@@ -458,7 +599,7 @@ impl Paragraph {
     /// Replaces the paragraph's child paragraphs.
     pub fn with_children(self, children: Vec<Paragraph>) -> Self {
         match self {
-            Paragraph::Quote { .. } => Paragraph::Quote { children },
+            Paragraph::Quote { alert, .. } => Paragraph::Quote { alert, children },
             _ => panic!("only block quotes can hold child paragraphs"),
         }
     }

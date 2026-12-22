@@ -291,9 +291,15 @@ impl Syntax for AsciidocSyntax {
         match (&block.inner, old, new) {
             (
                 Inner::Blocks(blocks),
-                Paragraph::Quote { children: old },
-                Paragraph::Quote { children: new },
-            ) => self.splice_quote(source, block, blocks, old, new),
+                Paragraph::Quote {
+                    alert: old_alert,
+                    children: old,
+                },
+                Paragraph::Quote {
+                    alert: new_alert,
+                    children: new,
+                },
+            ) if old_alert == new_alert => self.splice_quote(source, block, blocks, old, new),
             (
                 Inner::Items(items),
                 Paragraph::UnorderedList { entries: old },
@@ -678,7 +684,7 @@ impl AsciidocSyntax {
     /// The syntax for everything between two delimiters.
     fn in_block(&self, delimiter: &str) -> Self {
         let mut quotes = self.context.quotes;
-        if delimiter.starts_with('_') {
+        if delimiter.starts_with(['_', '=']) {
             quotes = quotes.max(delimiter.len() - 3);
         }
         Self {
@@ -705,7 +711,7 @@ impl AsciidocSyntax {
         let Some((opening, closing)) = delimiters(source, &block.range) else {
             return Ok(splice_quoted_text(source, block, blocks, old, new));
         };
-        // The label of an admonition and the source of a quote are elsewhere.
+        // The source of a quote is elsewhere.
         let (start, end) = (first.paragraphs.start, old.len() - last.paragraphs.end);
         if new.len() <= start + end
             || new[..start] != old[..start]
@@ -1374,14 +1380,11 @@ fn splice_quoted_text(
     old: &[Paragraph],
     new: &[Paragraph],
 ) -> Option<String> {
-    static ADMONITION: Lazy<Regex> = Lazy::new(|| {
-        Regex::new(r"(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)(?::\s+$|\b.*\])").unwrap()
-    });
     let [text] = blocks else {
         return None;
     };
     let (
-        [Paragraph::Text { content: old_text }, old_rest @ ..],
+        [Paragraph::Text { .. }, old_rest @ ..],
         [new_text @ Paragraph::Text { content }, new_rest @ ..],
     ) = (old, new)
     else {
@@ -1391,19 +1394,7 @@ fn splice_quoted_text(
         return None;
     }
     let before = &source[block.range.start..text.content.start];
-    let mut content = content.clone();
-    if ADMONITION.is_match(before) {
-        if content.first() != old_text.first() {
-            return None;
-        }
-        content.remove(0);
-        if let Some(first) = content.first_mut() {
-            if first.style == InlineStyle::None {
-                first.text = first.text.trim_start().to_string();
-            }
-        }
-    }
-    let text_source = with_line_breaks(render_attached_text(&content), line_break(source));
+    let text_source = with_line_breaks(render_attached_text(content), line_break(source));
     Some(format!(
         "{before}{text_source}{}",
         &source[text.content.end..block.range.end]

@@ -118,8 +118,8 @@
   </li>
 </ul>
 
-<blockquote>
-  <p><b>Caution</b></p>
+<blockquote class="markdown-alert markdown-alert-caution">
+  <p class="markdown-alert-title">Caution</p>
 
   <p>
     もし非英語環境のWindowsを使っているなら, Asciidoctorを起動した時に <code>Encoding::UndefinedConversionError</code> に遭遇するかもしれません. これを解決するには, 以下のコマンドにより,
@@ -479,9 +479,11 @@ require 'asciidoctor'
 Asciidoctor.convert_file 'README.adoc', to_file: true, safe: :safe
 </pre>
 
-<blockquote>
+<blockquote class="markdown-alert markdown-alert-warning">
+  <p class="markdown-alert-title">Warning</p>
+
   <p>
-    <b>Warning:</b> AsciidoctorをAPI経由で使っているとき, デフォルトのセーフモードは <code>:secure</code> （セキュアモード）です. セキュアモードでは, <code>include</code> ディレクティブを含むいくつかのコア機能が無効化されています. これらの機能を有効化したい場合, 明示的にセーフモードを <code>:server</code> (推奨)か <code>:safe</code> にする必要があります.
+    AsciidoctorをAPI経由で使っているとき, デフォルトのセーフモードは <code>:secure</code> （セキュアモード）です. セキュアモードでは, <code>include</code> ディレクティブを含むいくつかのコア機能が無効化されています. これらの機能を有効化したい場合, 明示的にセーフモードを <code>:server</code> (推奨)か <code>:safe</code> にする必要があります.
   </p>
 </blockquote>
 

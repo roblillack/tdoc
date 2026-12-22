@@ -1,5 +1,6 @@
 //! Render documents to formatted plain text suitable for terminals or logs.
 
+use crate::metadata::Metadata;
 use crate::{
     ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, ParagraphType, Span, TableRow,
 };
@@ -246,6 +247,8 @@ pub struct Formatter<W: Write> {
     link_indices: HashMap<String, usize>,
     next_link_index: usize,
     next_hyperlink_id: usize,
+    /// That of the document that is being written.
+    metadata: Option<Metadata>,
 }
 
 #[derive(Clone, Debug)]
@@ -279,6 +282,7 @@ impl<W: Write> Formatter<W> {
             link_indices: HashMap::new(),
             next_link_index: 1,
             next_hyperlink_id: 1,
+            metadata: None,
         }
     }
 
@@ -295,6 +299,7 @@ impl<W: Write> Formatter<W> {
     /// Writes the entire document into the wrapped writer.
     pub fn write_document(&mut self, document: &Document) -> std::io::Result<()> {
         self.next_hyperlink_id = 1;
+        self.metadata = document.metadata.clone();
         let indent = " ".repeat(self.style.left_padding);
         self.write_paragraphs(&document.paragraphs, &indent, &indent, &indent)?;
         let _ = self.flush_pending_links(&indent)?;
@@ -467,7 +472,8 @@ impl<W: Write> Formatter<W> {
                     .zip(continuation_prefix.chars())
                     .take_while(|(a, b)| a == b)
                     .count();
-                let children = paragraph.children();
+                let children = paragraph.children_with_alert_title(self.metadata.as_ref());
+                let children = children.as_ref();
                 let list_context = prefix != continuation_prefix
                     && shared_prefix_len > 0
                     && !children.is_empty()

@@ -1,6 +1,8 @@
 use std::io::Cursor;
 
-use tdoc::{markdown, Alignment, Document, Paragraph, SourceDocument, Span, TableCell, TableRow};
+use tdoc::{
+    markdown, AlertKind, Alignment, Document, Paragraph, SourceDocument, Span, TableCell, TableRow,
+};
 
 /// One of everything the document model can't represent.
 const SOURCE: &str = "\
@@ -417,7 +419,7 @@ fn edit_text(paragraphs: &mut [Paragraph], needle: &str, new: &str) -> bool {
         children.any(|child| edit_item(child, needle, new))
     }
     paragraphs.iter_mut().any(|paragraph| match paragraph {
-        Paragraph::Quote { children } => edit_text(children, needle, new),
+        Paragraph::Quote { children, .. } => edit_text(children, needle, new),
         Paragraph::OrderedList { entries } | Paragraph::UnorderedList { entries } => entries
             .iter_mut()
             .any(|entry| edit_text(entry, needle, new)),
@@ -540,6 +542,23 @@ fn toggling_a_task_only_changes_its_box() {
     assert_eq!(output, expected);
 }
 
+const ALERTS: &str = "
+> [!note]
+> *a*
+> b
+>
+> * c
+>   > [!Tip]
+>   >
+>   > __d__
+
+> [!WARNING]
+> * > [!NOTE]
+>   > # e
+>
+> f
+";
+
 /// Like `random_edits_survive_a_roundtrip`, but at any depth.
 #[test]
 fn random_edits_inside_containers_survive_a_roundtrip() {
@@ -551,7 +570,12 @@ fn random_edits_inside_containers_survive_a_roundtrip() {
         let index = random(paragraphs.len());
         let descend = random(4) > 0;
         match &mut paragraphs[index] {
-            Paragraph::Quote { children } if descend && !children.is_empty() => {
+            Paragraph::Quote { alert, children } if descend && !children.is_empty() => {
+                if random(3) == 0 {
+                    let mut kinds = AlertKind::ALL.into_iter();
+                    *alert = kinds.nth(random(6));
+                    return;
+                }
                 return mutate(children, label, random);
             }
             Paragraph::OrderedList { entries } | Paragraph::UnorderedList { entries }
@@ -614,11 +638,13 @@ fn random_edits_inside_containers_survive_a_roundtrip() {
         (seed >> 16) as usize % limit
     };
     for round in 0..4000 {
-        let source = if round % 2 == 0 {
-            NESTED.to_string()
-        } else {
-            NESTED.replace('\n', "\r\n")
-        };
+        let mut source = NESTED.to_string();
+        if round % 4 >= 2 {
+            source.push_str(ALERTS);
+        }
+        if round % 2 == 1 {
+            source = source.replace('\n', "\r\n");
+        }
         let original = parse(&source);
         let mut document = original.document().clone();
         for step in 0..1 + random(4) {

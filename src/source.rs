@@ -613,7 +613,7 @@ pub(crate) fn similarity(old: &Paragraph, new: &Paragraph) -> u32 {
         return 1;
     }
     let content = match (old, new) {
-        (Paragraph::Quote { children: old }, Paragraph::Quote { children: new }) => {
+        (Paragraph::Quote { children: old, .. }, Paragraph::Quote { children: new, .. }) => {
             shared(old, new)
         }
         (Paragraph::Checklist { items: old }, Paragraph::Checklist { items: new }) => {

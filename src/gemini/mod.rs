@@ -4,6 +4,7 @@
 //! This module provides bidirectional conversion between Gemini text
 //! and FTML documents.
 
+use crate::metadata::Metadata;
 use crate::{Document, InlineStyle, Paragraph, ParagraphType, Span};
 use std::io::{BufRead, BufReader, Read, Write};
 
@@ -248,13 +249,17 @@ pub fn write<W: Write>(writer: &mut W, document: &Document) -> std::io::Result<(
         if !first {
             writeln!(writer)?;
         }
-        write_paragraph(writer, paragraph)?;
+        write_paragraph(writer, paragraph, document.metadata.as_ref())?;
         first = false;
     }
     Ok(())
 }
 
-fn write_paragraph<W: Write>(writer: &mut W, paragraph: &Paragraph) -> std::io::Result<()> {
+fn write_paragraph<W: Write>(
+    writer: &mut W,
+    paragraph: &Paragraph,
+    metadata: Option<&Metadata>,
+) -> std::io::Result<()> {
     match paragraph {
         Paragraph::Text { content } => {
             write_text_paragraph(writer, content)?;
@@ -283,9 +288,9 @@ fn write_paragraph<W: Write>(writer: &mut W, paragraph: &Paragraph) -> std::io::
             write_spans_plain(writer, content)?;
             writeln!(writer, "```")?;
         }
-        Paragraph::Quote { children } => {
-            for child in children {
-                write_quoted_paragraph(writer, child)?;
+        Paragraph::Quote { .. } => {
+            for child in paragraph.children_with_alert_title(metadata).iter() {
+                write_quoted_paragraph(writer, child, metadata)?;
             }
         }
         Paragraph::UnorderedList { entries } | Paragraph::OrderedList { entries } => {
@@ -344,7 +349,7 @@ fn write_paragraph<W: Write>(writer: &mut W, paragraph: &Paragraph) -> std::io::
                     writeln!(writer)?;
                 }
                 for paragraph in &item.definition {
-                    write_indented_plain(writer, paragraph, "  ")?;
+                    write_indented_plain(writer, paragraph, "  ", metadata)?;
                 }
             }
         }
@@ -375,7 +380,11 @@ fn write_text_paragraph<W: Write>(writer: &mut W, content: &[Span]) -> std::io::
     Ok(())
 }
 
-fn write_quoted_paragraph<W: Write>(writer: &mut W, paragraph: &Paragraph) -> std::io::Result<()> {
+fn write_quoted_paragraph<W: Write>(
+    writer: &mut W,
+    paragraph: &Paragraph,
+    metadata: Option<&Metadata>,
+) -> std::io::Result<()> {
     match paragraph {
         Paragraph::Text { content } => {
             // Split content by newlines and prefix each with >
@@ -384,9 +393,9 @@ fn write_quoted_paragraph<W: Write>(writer: &mut W, paragraph: &Paragraph) -> st
                 writeln!(writer, "> {}", line)?;
             }
         }
-        Paragraph::Quote { children } => {
-            for child in children {
-                write_quoted_paragraph(writer, child)?;
+        Paragraph::Quote { .. } => {
+            for child in paragraph.children_with_alert_title(metadata).iter() {
+                write_quoted_paragraph(writer, child, metadata)?;
             }
         }
         _ => {
@@ -427,6 +436,7 @@ fn write_indented_plain<W: Write>(
     writer: &mut W,
     paragraph: &Paragraph,
     indent: &str,
+    metadata: Option<&Metadata>,
 ) -> std::io::Result<()> {
     match paragraph {
         Paragraph::Text { content }
@@ -439,9 +449,9 @@ fn write_indented_plain<W: Write>(
         | Paragraph::CodeBlock { content, .. } => {
             write_indented_lines(writer, indent, &spans_to_plain(content))?;
         }
-        Paragraph::Quote { children } => {
-            for child in children {
-                write_indented_plain(writer, child, indent)?;
+        Paragraph::Quote { .. } => {
+            for child in paragraph.children_with_alert_title(metadata).iter() {
+                write_indented_plain(writer, child, indent, metadata)?;
             }
         }
         Paragraph::UnorderedList { entries } | Paragraph::OrderedList { entries } => {
@@ -450,7 +460,7 @@ fn write_indented_plain<W: Write>(
             for entry in entries {
                 for (idx, child) in entry.iter().enumerate() {
                     let child_indent = if idx == 0 { &marker } else { &nested };
-                    write_indented_plain(writer, child, child_indent)?;
+                    write_indented_plain(writer, child, child_indent, metadata)?;
                 }
             }
         }
@@ -496,7 +506,7 @@ fn write_indented_plain<W: Write>(
                     write_indented_lines(writer, indent, &spans_to_plain(term))?;
                 }
                 for paragraph in &item.definition {
-                    write_indented_plain(writer, paragraph, &nested)?;
+                    write_indented_plain(writer, paragraph, &nested, metadata)?;
                 }
             }
         }
@@ -659,7 +669,7 @@ mod tests {
         let parsed = parse(Cursor::new(input)).unwrap();
         assert_eq!(parsed.paragraphs.len(), 1);
         match &parsed.paragraphs[0] {
-            Paragraph::Quote { children } => {
+            Paragraph::Quote { children, .. } => {
                 assert_eq!(children.len(), 1);
                 match &children[0] {
                     Paragraph::Text { content } => {

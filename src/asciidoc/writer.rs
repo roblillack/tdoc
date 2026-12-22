@@ -4,9 +4,12 @@ use super::is_block_macro;
 use super::lines::is_directive;
 use crate::inline::merge_adjacent_spans;
 use crate::metadata::{Metadata, Value};
-use crate::{ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, SourceFormat, Span};
+use crate::{
+    AlertKind, ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, SourceFormat, Span,
+};
 use once_cell::sync::Lazy;
 use regex::Regex;
+use std::borrow::Cow;
 use std::io::Write;
 
 /// Serializes a [`Document`] to AsciiDoc.
@@ -175,8 +178,20 @@ pub(super) fn write_block(output: &mut String, paragraph: &Paragraph, context: C
         }
         Paragraph::Checklist { items } => write_checklist(output, items, context.bullets + 1),
         Paragraph::DefinitionList { items } => write_definition_list(output, items, context),
-        Paragraph::Quote { children } => {
-            let delimiter = "_".repeat(4 + context.quotes);
+        Paragraph::Quote { alert, children } => {
+            // There are no other kinds of admonitions than these.
+            let admonition = alert
+                .as_ref()
+                .filter(|alert| AlertKind::ALL.contains(alert));
+            let children = match admonition {
+                Some(alert) => {
+                    output.push_str(&format!("[{}]\n", alert.name()));
+                    Cow::Borrowed(children.as_slice())
+                }
+                None => paragraph.children_with_alert_title(None),
+            };
+            let delimiter = if admonition.is_some() { "=" } else { "_" };
+            let delimiter = delimiter.repeat(4 + context.quotes);
             let context = Context {
                 quotes: context.quotes + 1,
                 is_nested: true,
@@ -184,7 +199,7 @@ pub(super) fn write_block(output: &mut String, paragraph: &Paragraph, context: C
                 ..Context::default()
             };
             output.push_str(&format!("{delimiter}\n"));
-            write_blocks(output, children, context);
+            write_blocks(output, &children, context);
             output.push_str(&format!("{delimiter}\n"));
         }
         Paragraph::Table { rows } => write_table(output, rows),

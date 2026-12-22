@@ -1,8 +1,8 @@
 //! Writing only those parts of a Markdown file that were edited.
 
 use super::{
-    collect_plain_text, language_line, needs_block_separator, write_checklist_items,
-    write_paragraph, write_paragraphs,
+    alert_marker, can_follow_alert_marker, collect_plain_text, language_line,
+    needs_block_separator, write_checklist_items, write_paragraph, write_paragraphs,
 };
 use crate::source::{
     checklist_similarity, entry_similarity, is_empty, join_items, line_break, line_prefix, plan,
@@ -28,11 +28,9 @@ impl Syntax for MarkdownSyntax {
         new: &Paragraph,
     ) -> io::Result<Option<String>> {
         match (&block.inner, old, new) {
-            (
-                Inner::Blocks(blocks),
-                Paragraph::Quote { children: old },
-                Paragraph::Quote { children: new },
-            ) => splice_container(source, &block.range, blocks, old, new, ContainerKind::Quote),
+            (Inner::Blocks(blocks), Paragraph::Quote { .. }, Paragraph::Quote { .. }) => {
+                splice_quote(source, &block.range, blocks, old, new)
+            }
             (
                 Inner::Items(items),
                 Paragraph::UnorderedList { entries: old },
@@ -183,6 +181,91 @@ fn splice_code_block(
     Some(output)
 }
 
+/// Writes a quote. The first line of an alert is not one of its blocks.
+fn splice_quote(
+    source: &str,
+    range: &Range<usize>,
+    blocks: &[SourceBlock],
+    old: &Paragraph,
+    new: &Paragraph,
+) -> io::Result<Option<String>> {
+    let (old_children, new_children) = (old.children(), new.children());
+    let kind = ContainerKind::Quote;
+    if old.alert().is_none() && new.alert().is_none() {
+        return splice_container(source, range, blocks, old_children, new_children, kind);
+    }
+
+    let is_quote_marker = |ch: char| ch.is_whitespace() || ch == '>';
+    let text = &source[range.clone()];
+    let start = range.end - text.trim_start_matches(is_quote_marker).len();
+    let marker = match old.alert() {
+        Some(_) => match source[start..range.end].find(']') {
+            Some(end) => start..start + end + 1,
+            None => return Ok(None),
+        },
+        None => start..start,
+    };
+    let new_marker = match new.alert() {
+        Some(_) if old.alert() == new.alert() => source[marker.clone()].to_string(),
+        Some(alert) => alert_marker(alert),
+        None => String::new(),
+    };
+    // An editor may need a paragraph for the caret where there is no text.
+    let text_of = |children: &[Paragraph]| -> Vec<Paragraph> {
+        children.iter().filter(|p| !is_empty(p)).cloned().collect()
+    };
+    let is_same_text = text_of(old_children) == text_of(new_children);
+    if is_same_text && old.alert().is_some() && new.alert().is_some() {
+        return Ok(Some(format!(
+            "{}{new_marker}{}",
+            &source[range.start..marker.start],
+            &source[marker.end..range.end]
+        )));
+    }
+
+    let Some(first) = blocks.first() else {
+        return Ok(None);
+    };
+    let content = first.range.start;
+    if old.alert().is_none() && content != start {
+        // There's something in front of the text.
+        return Ok(None);
+    }
+    let prefix = line_prefix(source, start);
+    let inner = content..range.end;
+    let Some(text) = splice_container_with(
+        source,
+        &inner,
+        blocks,
+        old_children,
+        new_children,
+        kind,
+        &prefix,
+    )?
+    else {
+        return Ok(None);
+    };
+    let before = &source[range.start..marker.start];
+    if new.alert().is_none() {
+        return Ok(Some(format!("{before}{text}")));
+    }
+
+    let mut gap = source[marker.end..content].to_string();
+    let line_break = line_break(source);
+    if old.alert().is_none() {
+        gap = format!("{line_break}{prefix}");
+    }
+    let is_new = old.alert().is_none() || old_children.first() != new_children.first();
+    let first = new_children.iter().find(|paragraph| !is_empty(paragraph));
+    if gap.matches('\n').count() == 1
+        && is_new
+        && first.is_some_and(|first| !can_follow_alert_marker(first, &text))
+    {
+        gap = format!("{line_break}{}{line_break}{prefix}", prefix.trim_end());
+    }
+    Ok(Some(format!("{before}{new_marker}{gap}{text}")))
+}
+
 /// Writes the blocks of a quote or list item, along with everything else that is
 /// in the given range.
 fn splice_container(
@@ -192,6 +275,23 @@ fn splice_container(
     old: &[Paragraph],
     new: &[Paragraph],
     kind: ContainerKind,
+) -> io::Result<Option<String>> {
+    let Some(first) = blocks.first() else {
+        return Ok(None);
+    };
+    let prefix = line_prefix(source, first.range.start);
+    splice_container_with(source, range, blocks, old, new, kind, &prefix)
+}
+
+/// Like [`splice_container`], but with the text that all lines start with.
+fn splice_container_with(
+    source: &str,
+    range: &Range<usize>,
+    blocks: &[SourceBlock],
+    old: &[Paragraph],
+    new: &[Paragraph],
+    kind: ContainerKind,
+    prefix: &str,
 ) -> io::Result<Option<String>> {
     // Markdown has no empty paragraphs inside of containers.
     let new: Vec<Paragraph> = new.iter().filter(|p| !is_empty(p)).cloned().collect();
@@ -211,7 +311,7 @@ fn splice_container(
         range: content.clone(),
         blocks,
         paragraphs: old,
-        prefix: line_prefix(source, content.start),
+        prefix: prefix.to_string(),
         kind,
     };
     let text = splice_blocks(&container, &new, &MarkdownSyntax)?;

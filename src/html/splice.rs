@@ -253,11 +253,16 @@ fn splice_block(
     indent: &str,
 ) -> io::Result<String> {
     let content = block.content.clone();
+    let has_no_blocks = !matches!(&block.inner, Inner::Blocks(blocks) if !blocks.is_empty());
+    if old.alert() != new.alert() || (old.alert().is_some() && has_no_blocks) {
+        // The type of an alert is in its tag and in its title.
+        return render(new, indent, MAX_WIDTH, line_break(source));
+    }
     let text = match (&block.inner, old, new) {
         (
             Inner::Blocks(blocks),
-            Paragraph::Quote { children: old },
-            Paragraph::Quote { children: new },
+            Paragraph::Quote { children: old, .. },
+            Paragraph::Quote { children: new, .. },
         ) if !blocks.is_empty() => splice_blocks(source, content.clone(), blocks, old, new)?,
         (
             Inner::Items(items),
@@ -437,7 +442,7 @@ fn each_raw_source(paragraphs: &mut [Paragraph], f: &mut dyn FnMut(&mut String))
             | Paragraph::Header5 { content }
             | Paragraph::Header6 { content }
             | Paragraph::CodeBlock { content, .. } => in_spans(content, f),
-            Paragraph::Quote { children } => each_raw_source(children, f),
+            Paragraph::Quote { children, .. } => each_raw_source(children, f),
             Paragraph::OrderedList { entries } | Paragraph::UnorderedList { entries } => {
                 entries
                     .iter_mut()

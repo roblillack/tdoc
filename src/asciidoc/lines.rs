@@ -1,5 +1,6 @@
 //! Finding the source of what the parser returns.
 
+use crate::metadata::Metadata;
 use asciidoc_parser::Span;
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -14,6 +15,8 @@ pub(super) struct Lines<'a> {
     /// The text that has been parsed.
     text: &'a str,
     lines: Vec<Line>,
+    /// What is set in the header of the document.
+    pub metadata: Metadata,
 }
 
 struct Line {
@@ -27,7 +30,11 @@ struct Line {
 }
 
 impl<'a> Lines<'a> {
-    pub fn new(source: &'a str, document: &'a asciidoc_parser::Document) -> Self {
+    pub fn new(
+        source: &'a str,
+        document: &'a asciidoc_parser::Document,
+        metadata: Metadata,
+    ) -> Self {
         let mut source_lines = Vec::new();
         // The byte order mark is not a part of the first line.
         let content = source.trim_start_matches('\u{feff}');
@@ -59,6 +66,7 @@ impl<'a> Lines<'a> {
             source,
             text,
             lines,
+            metadata,
         }
     }
 

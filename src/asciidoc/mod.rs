@@ -21,8 +21,8 @@ use crate::source::{
     Inner, SourceBlock, SourceCell, SourceDefinition, SourceDocument, SourceItem, SourceRow,
 };
 use crate::{
-    html, ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, SourceFormat, Span,
-    TableCell, TableRow,
+    html, AlertKind, ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, SourceFormat,
+    Span, TableCell, TableRow,
 };
 use asciidoc_parser::blocks::{
     AdmonitionBlock, Block, BreakType, ColumnStyle, CompoundDelimitedContext, DataFormat,
@@ -79,7 +79,7 @@ fn build_document(source: &str) -> (Document, usize, Vec<SourceBlock>) {
     // The parser handles a few constructs differently if there are CRLFs.
     let input = source.replace("\r\n", "\n");
     let parsed = Parser::default().parse(&input);
-    let lines = Lines::new(source, &parsed);
+    let lines = Lines::new(source, &parsed, convert_header(&parsed));
 
     let header = parsed.header();
     let mut output = Output::new(&lines, false);
@@ -104,7 +104,7 @@ fn build_document(source: &str) -> (Document, usize, Vec<SourceBlock>) {
         .find(|block| block.range.start >= content_start)
         .map_or(source.len(), |block| block.range.start);
     let content_start = lines::end_of_header(source, content_start, first_block);
-    let metadata = convert_header(&parsed);
+    let metadata = lines.metadata.clone();
     let document = Document {
         metadata: (!metadata.is_empty()).then_some(metadata),
         paragraphs: output.paragraphs,
@@ -441,26 +441,20 @@ fn source_of_text(content: Option<Range<usize>>) -> Inner {
 }
 
 fn convert_admonition(admonition: &AdmonitionBlock<'_>, output: &Output) -> (Paragraph, Inner) {
-    let label = |suffix: &str| {
-        let text = format!("{}{suffix}", admonition.label());
-        Span::new_styled(InlineStyle::Bold).with_children(vec![Span::new_text(text)])
-    };
     let (children, inner) = if let Some(content) = admonition.content() {
-        let mut spans = vec![label(":"), Span::new_text(" ")];
-        spans.extend(convert_inlines(content.inlines()));
+        let spans = convert_inlines(content.inlines());
         (
             vec![Paragraph::new_text().with_content(spans)],
             source_of_text(output.lines.text_range(content.original())),
         )
     } else {
         let mut nested = output.nested();
-        nested
-            .paragraphs
-            .push(Paragraph::new_text().with_content(vec![label("")]));
         nested.convert_blocks(admonition.child_blocks());
         nested.finish()
     };
-    (Paragraph::new_quote().with_children(children), inner)
+    let alert = AlertKind::from_name(admonition.variant().style());
+    let paragraph = Paragraph::new_quote().with_alert(alert);
+    (paragraph.with_children(children), inner)
 }
 
 fn convert_quote(quote: &QuoteBlock<'_>, output: &Output) -> (Paragraph, Inner) {
@@ -825,7 +819,7 @@ fn convert_cell(
         TableCellContent::AsciiDoc(cell) => {
             let paragraphs = convert_to_paragraphs(cell.blocks(), lines);
             let mut spans = Vec::new();
-            flatten_paragraphs(paragraphs, &mut spans);
+            flatten_paragraphs(paragraphs, Some(&lines.metadata), &mut spans);
             spans
         }
         _ => Vec::new(),
@@ -839,7 +833,11 @@ fn convert_cell(
 
 /// Puts the text of all paragraphs on lines of their own, for places that can't
 /// hold paragraphs.
-fn flatten_paragraphs(paragraphs: Vec<Paragraph>, output: &mut Vec<Span>) {
+fn flatten_paragraphs(
+    paragraphs: Vec<Paragraph>,
+    metadata: Option<&Metadata>,
+    output: &mut Vec<Span>,
+) {
     let mut push_line = |mut content: Vec<Span>| {
         for span in &mut content {
             // The source of a block doesn't work inside of a line.
@@ -867,15 +865,16 @@ fn flatten_paragraphs(paragraphs: Vec<Paragraph>, output: &mut Vec<Span>) {
             | Paragraph::Header5 { content }
             | Paragraph::Header6 { content }
             | Paragraph::CodeBlock { content, .. } => push_line(content),
-            Paragraph::Quote { children } => {
+            Paragraph::Quote { .. } => {
                 let mut spans = Vec::new();
-                flatten_paragraphs(children, &mut spans);
+                let children = paragraph.children_with_alert_title(metadata).into_owned();
+                flatten_paragraphs(children, metadata, &mut spans);
                 push_line(spans);
             }
             Paragraph::OrderedList { entries } => {
                 for (idx, entry) in entries.into_iter().enumerate() {
                     let mut spans = Vec::new();
-                    flatten_paragraphs(entry, &mut spans);
+                    flatten_paragraphs(entry, metadata, &mut spans);
                     spans.insert(0, Span::new_text(format!("{}. ", idx + 1)));
                     push_line(spans);
                 }
@@ -883,7 +882,7 @@ fn flatten_paragraphs(paragraphs: Vec<Paragraph>, output: &mut Vec<Span>) {
             Paragraph::UnorderedList { entries } => {
                 for entry in entries {
                     let mut spans = Vec::new();
-                    flatten_paragraphs(entry, &mut spans);
+                    flatten_paragraphs(entry, metadata, &mut spans);
                     spans.insert(0, Span::new_text("• "));
                     push_line(spans);
                 }
@@ -906,7 +905,7 @@ fn flatten_paragraphs(paragraphs: Vec<Paragraph>, output: &mut Vec<Span>) {
                         push_line(term);
                     }
                     let mut spans = Vec::new();
-                    flatten_paragraphs(item.definition, &mut spans);
+                    flatten_paragraphs(item.definition, metadata, &mut spans);
                     push_line(spans);
                 }
             }
@@ -1249,7 +1248,7 @@ fn html_to_spans(source: &str) -> Vec<Span> {
     if source.contains('<') {
         if let Ok(document) = html::parse(source.as_bytes()) {
             let mut spans = Vec::new();
-            flatten_paragraphs(document.paragraphs, &mut spans);
+            flatten_paragraphs(document.paragraphs, None, &mut spans);
             return spans;
         }
     }

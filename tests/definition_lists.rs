@@ -118,7 +118,7 @@ fn collect_definition_lists(paragraphs: &[Paragraph]) -> Vec<&Paragraph> {
                     found.extend(collect_definition_lists(&item.definition));
                 }
             }
-            Paragraph::Quote { children } => found.extend(collect_definition_lists(children)),
+            Paragraph::Quote { children, .. } => found.extend(collect_definition_lists(children)),
             Paragraph::UnorderedList { entries } | Paragraph::OrderedList { entries } => {
                 for entry in entries {
                     found.extend(collect_definition_lists(entry));

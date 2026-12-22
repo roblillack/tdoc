@@ -863,9 +863,12 @@ impl Parser {
             let new_children = paragraphs.split_off(start_len);
             if !new_children.is_empty() {
                 paragraph = match paragraph {
-                    Paragraph::Quote { mut children } => {
+                    Paragraph::Quote {
+                        alert,
+                        mut children,
+                    } => {
                         children.extend(new_children);
-                        Paragraph::Quote { children }
+                        Paragraph::Quote { alert, children }
                     }
                     other => {
                         debug_assert!(
@@ -1397,7 +1400,7 @@ fn normalize_paragraph_spaces(paragraph: &mut Paragraph) {
     }
 
     match paragraph {
-        Paragraph::Quote { children } => {
+        Paragraph::Quote { children, .. } => {
             for child in children {
                 normalize_paragraph_spaces(child);
             }

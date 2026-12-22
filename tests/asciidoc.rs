@@ -75,7 +75,7 @@ fn normalize(paragraphs: &mut [Paragraph]) {
             Paragraph::OrderedList { entries } | Paragraph::UnorderedList { entries } => {
                 entries.iter_mut().for_each(|entry| normalize(entry))
             }
-            Paragraph::Quote { children } => normalize(children),
+            Paragraph::Quote { children, .. } => normalize(children),
             Paragraph::Checklist { items } => normalize_checklist(items),
             Paragraph::Table { rows } => rows
                 .iter_mut()
@@ -407,14 +407,6 @@ fn maps_elements_to_the_document_model() {
     let cases = [
         ("a\nb +\nc", "<p>a b<br />c</p>"),
         (".Title\nText", "<p><b>Title</b></p><p>Text</p>"),
-        (
-            "NOTE: Text",
-            "<blockquote><p><b>Note:</b> Text</p></blockquote>",
-        ),
-        (
-            "[TIP]\n====\nText\n====",
-            "<blockquote><p><b>Tip</b></p><p>Text</p></blockquote>",
-        ),
         ("--\nText\n--", "<p>Text</p>"),
         ("****\nText\n****", "<blockquote><p>Text</p></blockquote>"),
         (

@@ -128,7 +128,7 @@ Whatever format you read, tdoc parses it into the same document tree, a hierarch
 - **Code blocks** (`<pre>`), with the language if there is one (Markdown and HTML only)
 - **Lists** - ordered (`<ol>`) or unordered (`<ul>`)
 - **Checklists** (`<ul>` whose items begin with checkboxes, or Markdown `- [ ]` task lists)
-- **Blockquotes** (`<blockquote>`)
+- **Blockquotes** (`<blockquote>`), which can be alerts (Markdown `> [!NOTE]`, AsciiDoc `NOTE:`)
 - **Tables** (`<table>`), with the alignment of the columns in Markdown
 - **Horizontal rules** (HTML `<hr>`, Markdown `---`)
 - **Definition lists** (HTML `<dl>`, Markdown `Term`/`: definition`)
@@ -147,6 +147,16 @@ run of Unicode line characters around a spaced bullet (`───── • ─�
 blank line of breathing room above and below. Gemtext likewise has no
 thematic-break construct, so on Gemini export a rule degrades to a plain-text
 `---` divider.
+
+### Alerts
+
+An alert is a block quote with a kind: `Note`, `Tip`, `Important`, `Warning`,
+`Caution`, or any other name. It is parsed from `> [!NOTE]` in Markdown and from
+admonitions in AsciiDoc, and written back the same way. In HTML, alerts are
+`<blockquote>` elements with the class names that GitHub uses, such as
+`markdown-alert-note`. FTML, Gemtext and the terminal show the kind as a title
+above the text, as does AsciiDoc for kinds that it doesn't have. The titles can be
+changed like in AsciiDoc, by setting `note-caption` and the like in the metadata.
 
 ### Definition Lists
 
