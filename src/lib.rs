@@ -71,7 +71,9 @@ pub use document::Document;
 pub use inline::{InlineStyle, RawSource, SourceFormat, Span};
 #[cfg(feature = "cli")]
 pub use pager::*;
-pub use paragraph::{ChecklistItem, DefinitionItem, Paragraph, ParagraphType, TableCell, TableRow};
+pub use paragraph::{
+    Alignment, ChecklistItem, DefinitionItem, Paragraph, ParagraphType, TableCell, TableRow,
+};
 pub use source::SourceDocument;
 
 /// Convenience result type used across parsing and writing APIs.
