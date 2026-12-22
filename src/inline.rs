@@ -47,6 +47,8 @@ pub enum SourceFormat {
     Markdown,
     /// HTML.
     Html,
+    /// AsciiDoc.
+    AsciiDoc,
 }
 
 /// The source of a [`Span`] that says more than the document model can express.
@@ -238,6 +240,66 @@ impl fmt::Display for Span {
             write!(f, "'{}'", self.text)
         }
     }
+}
+
+#[cfg(any(feature = "markdown", feature = "asciidoc"))]
+fn is_mergeable_style(style: InlineStyle) -> bool {
+    matches!(
+        style,
+        InlineStyle::Bold
+            | InlineStyle::Italic
+            | InlineStyle::Strike
+            | InlineStyle::Underline
+            | InlineStyle::Highlight
+    )
+}
+
+#[cfg(any(feature = "markdown", feature = "asciidoc"))]
+/// Recursively merges adjacent sibling spans that share the same emphasis
+/// style so the serializer never emits colliding delimiters (see
+/// [`is_mergeable_style`]).
+pub(crate) fn merge_adjacent_spans(spans: &[Span]) -> Vec<Span> {
+    let mut result: Vec<Span> = Vec::with_capacity(spans.len());
+
+    for span in spans {
+        let mut span = span.clone();
+        if !span.children.is_empty() {
+            span.children = merge_adjacent_spans(&span.children);
+        }
+
+        if let Some(prev) = result.last_mut() {
+            if is_mergeable_style(span.style)
+                && prev.style == span.style
+                && prev.link_target == span.link_target
+            {
+                // Fold this span's content onto the previous one, then re-merge
+                // in case the join created a new adjacency at the seam.
+                move_content_into(prev, &mut span);
+                prev.children = merge_adjacent_spans(&prev.children);
+                continue;
+            }
+        }
+
+        result.push(span);
+    }
+
+    result
+}
+
+#[cfg(any(feature = "markdown", feature = "asciidoc"))]
+/// Moves the content (direct text and children) of `span` into `target`,
+/// normalizing `target` so all of its content lives in `children`.
+fn move_content_into(target: &mut Span, span: &mut Span) {
+    if !target.text.is_empty() {
+        let text = std::mem::take(&mut target.text);
+        target.children.insert(0, Span::new_text(text));
+    }
+    if !span.text.is_empty() {
+        target
+            .children
+            .push(Span::new_text(std::mem::take(&mut span.text)));
+    }
+    target.children.append(&mut span.children);
 }
 
 #[cfg(test)]

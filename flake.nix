@@ -1,5 +1,5 @@
 {
-  description = "Library and CLI for reading, rendering, and converting text documents across Markdown, HTML, Gemini, and FTML";
+  description = "Library and CLI for reading, rendering, and converting text documents across Markdown, AsciiDoc, HTML, Gemini, and FTML";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 

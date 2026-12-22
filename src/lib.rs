@@ -1,10 +1,10 @@
 //! tdoc is a toolkit for building, parsing, formatting, and exporting documents
-//! across FTML, HTML, Markdown, and Gemini.
+//! across FTML, HTML, Markdown, AsciiDoc, and Gemini.
 //!
 //! The crate is centered around three core concepts:
 //! - [`Document`], [`Paragraph`], and [`Span`], which form an in-memory tree
 //!   representation of document content.
-//! - Format modules (see [`ftml`], [`html`], [`markdown`], and [`gemini`]) that
+//! - Format modules (see [`ftml`], [`html`], [`markdown`], `asciidoc`, and [`gemini`]) that
 //!   provide both parsers and writers for each external format.
 //! - A [`formatter`] for rendering the tree to richly styled terminal output.
 //!
@@ -33,9 +33,10 @@
 //! - `markdown` (default): the `markdown` module and YAML front matter
 //!   (`metadata::extract`, `metadata::serialize`). Pulls in
 //!   `pulldown-cmark` and `serde_yaml`.
+//! - `asciidoc` (default): the `asciidoc` module. Pulls in `asciidoc-parser`.
 //! - `cli` (default): the terminal pager, and what the `tdoc` program needs
-//!   besides it (`clap`, `crossterm`, `atty`, `url`). The program needs this
-//!   and `markdown`.
+//!   besides it (`clap`, `crossterm`, `atty`, `url`). The program needs this,
+//!   `markdown` and `asciidoc`.
 //! - `remote` (default): fetching documents over HTTP(S) and Gemini in the
 //!   `tdoc` program.
 //!
@@ -48,6 +49,8 @@
 
 mod macros;
 
+#[cfg(feature = "asciidoc")]
+pub mod asciidoc;
 pub mod document;
 pub mod formatter;
 pub mod ftml;

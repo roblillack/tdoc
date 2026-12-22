@@ -2,7 +2,7 @@
 name = "tdoc"
 version = "0.13.0-beta.1"
 edition = "2021"
-description = "Library and CLI for reading, rendering, and converting text documents across Markdown, HTML, Gemini, and FTML"
+description = "Library and CLI for reading, rendering, and converting text documents across Markdown, AsciiDoc, HTML, Gemini, and FTML"
 authors = ["Rob Lillack <rob@lillack.net>"]
 license = "MIT"
 readme = "README.md"
@@ -21,16 +21,18 @@ path = "src/lib.rs"
 [[bin]]
 name = "tdoc"
 path = "src/bin/tdoc/main.rs"
-required-features = ["cli", "markdown"]
+required-features = ["cli", "markdown", "asciidoc"]
 
 [features]
-default = ["remote", "cli", "markdown"]
+default = ["remote", "cli", "markdown", "asciidoc"]
 remote = ["dep:reqwest", "dep:rustls", "dep:rustls-native-certs", "dep:webpki-roots", "dep:native-tls"]
 # The terminal side: the pager, and what the `tdoc` program needs besides.
 # Leave it out to use tdoc as a document library only.
 cli = ["dep:clap", "dep:crossterm", "dep:atty", "dep:url"]
 # The Markdown parser and writer, with YAML front matter.
 markdown = ["dep:pulldown-cmark", "dep:serde_yaml"]
+# The AsciiDoc parser and writer.
+asciidoc = ["dep:asciidoc-parser"]
 
 [dependencies]
 clap = { version = "4.4", features = ["derive"], optional = true }
@@ -40,6 +42,7 @@ reqwest = { version = "0.11", default-features = false, features = ["blocking"],
 url = { version = "2.4", optional = true }
 crossterm = { version = "0.27", optional = true }
 atty = { version = "0.2", optional = true }
+asciidoc-parser = { version = "0.33", optional = true }
 pulldown-cmark = { version = "0.13", optional = true }
 html-escape = "0.2"
 indexmap = { version = "2.7", features = ["serde"] }
@@ -99,3 +102,7 @@ required-features = ["markdown"]
 [[test]]
 name = "snapshot_tests"
 required-features = ["markdown"]
+
+[[test]]
+name = "asciidoc"
+required-features = ["asciidoc"]
