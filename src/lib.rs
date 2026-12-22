@@ -63,7 +63,7 @@ pub mod metadata;
 #[cfg(feature = "cli")]
 pub mod pager;
 pub mod paragraph;
-#[cfg_attr(not(feature = "markdown"), allow(dead_code))]
+#[cfg_attr(not(all(feature = "markdown", feature = "asciidoc")), allow(dead_code))]
 pub mod source;
 pub mod test_helpers;
 

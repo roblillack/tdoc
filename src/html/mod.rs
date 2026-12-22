@@ -1633,16 +1633,15 @@ fn source_item(item: &ItemRange, blocks: Vec<SourceBlock>) -> SourceItem {
 /// parts are where they should be. Otherwise, it can only be replaced as a whole.
 fn close_open_container(block: &mut SourceBlock) {
     let end = match &block.inner {
-        Inner::Opaque => return,
         Inner::Blocks(blocks) => blocks.last().map(|block| block.range.end),
         Inner::Items(items) => items.last().map(|item| item.range.end),
+        _ => return,
     };
     if let Some(end) = end.filter(|end| *end > block.content.end) {
         block.content.end = end;
         block.range.end = block.range.end.max(end);
     }
     let is_valid = match &block.inner {
-        Inner::Opaque => true,
         Inner::Blocks(blocks) => are_separate(blocks, &block.content),
         Inner::Items(items) => {
             let mut position = block.content.start;
@@ -1652,6 +1651,7 @@ fn close_open_container(block: &mut SourceBlock) {
                 is_valid
             })
         }
+        _ => true,
     };
     if !is_valid {
         block.inner = Inner::Opaque;

@@ -5,8 +5,8 @@ use super::{
     write_paragraph, write_paragraphs,
 };
 use crate::source::{
-    is_empty, line_break, line_prefix, plan, similarity, splice_blocks, text_similarity,
-    trim_blank_end, with_line_breaks, Container, ContainerKind, Inner, Op, SourceBlock, SourceItem,
+    checklist_similarity, entry_similarity, is_empty, join_items, line_break, line_prefix, plan,
+    splice_blocks, with_line_breaks, Container, ContainerKind, Inner, Op, SourceBlock, SourceItem,
     Syntax,
 };
 use crate::{ChecklistItem, Paragraph, Span};
@@ -242,12 +242,7 @@ trait Entry: PartialEq + Sized {
 
 impl Entry for Vec<Paragraph> {
     fn similarity(&self, other: &Self) -> u32 {
-        let first = match (self.first(), other.first()) {
-            (Some(old), Some(new)) => similarity(old, new),
-            _ => 0,
-        };
-        let shared = self.iter().skip(1).filter(|part| other.contains(part));
-        1 + first + 100 * shared.count() as u32
+        entry_similarity(self, other)
     }
 
     fn render(&self, marker: &str, prefix: &str) -> io::Result<String> {
@@ -269,16 +264,7 @@ impl Entry for Vec<Paragraph> {
 
 impl Entry for ChecklistItem {
     fn similarity(&self, other: &Self) -> u32 {
-        fn text(spans: &[Span]) -> String {
-            spans
-                .iter()
-                .map(|span| format!("{}{}", span.text, text(&span.children)))
-                .collect()
-        }
-        let children = self.children.iter();
-        let shared = children.filter(|child| other.children.contains(child));
-        1 + text_similarity(&text(&self.content), &text(&other.content))
-            + 100 * shared.count() as u32
+        checklist_similarity(self, other)
     }
 
     fn render(&self, _marker: &str, prefix: &str) -> io::Result<String> {
@@ -394,7 +380,7 @@ fn splice_list<T: Entry>(
     old: &[T],
     new: &[T],
 ) -> io::Result<Option<String>> {
-    let (Some(first), Some(last)) = (items.first(), items.last()) else {
+    let Some(first) = items.first() else {
         return Ok(None);
     };
     if items.len() != old.len() || new.is_empty() {
@@ -427,76 +413,31 @@ fn splice_list<T: Entry>(
     let new_gap = if is_loose { &blank_gap } else { &tight_gap };
 
     let units: Vec<_> = (0..items.len()).map(|index| index..index + 1).collect();
-    let mut output = source[range.start..first.range.start].to_string();
-    let mut position = first.range.start;
-    // The source between the last item in the output and the next one.
-    let mut gap = String::new();
-    let mut deleted = false;
-    let mut count = 0;
-    for op in plan(&units, old, new, &T::similarity) {
-        let mut advance = |item: &SourceItem, deleted: &mut bool| {
-            if std::mem::take(deleted) {
-                gap.truncate(trim_blank_end(&gap).len());
-            }
-            gap.push_str(&source[position..item.range.start]);
-            position = item.range.end;
-        };
-        let text = match op {
-            Op::Delete(index) => {
-                advance(&items[index], &mut deleted);
-                deleted = true;
-                continue;
-            }
-            Op::Keep(index) => {
-                advance(&items[index], &mut deleted);
-                let text = source[items[index].range.clone()].to_string();
-                renumber(text, index, count, numbering, &prefix)
-            }
-            Op::Move(index) => {
-                let text = source[items[index].range.clone()].to_string();
-                renumber(text, index, count, numbering, &prefix)
-            }
-            Op::Replace(index, new_index) => {
-                let item = &items[index];
-                advance(item, &mut deleted);
-                match old[index].splice(source, item, &new[new_index])? {
-                    Some(text) => renumber(text, index, count, numbering, &prefix),
-                    None => {
-                        let prefix = line_prefix(source, item.range.start);
-                        let text = new[new_index].render(&marker_for(count), &prefix)?;
-                        let text = text.trim_end_matches('\n').to_string();
-                        with_line_breaks(text, line_break)
-                    }
+    let ops = plan(&units, old, new, &T::similarity);
+    let ranges: Vec<_> = items.iter().map(|item| item.range.clone()).collect();
+    let render = |new: &T, count: usize, prefix: &str| -> io::Result<String> {
+        let text = new.render(&marker_for(count), prefix)?;
+        let text = text.trim_end_matches('\n').to_string();
+        Ok(with_line_breaks(text, line_break))
+    };
+    let mut write = |op: &Op, count: usize| match *op {
+        Op::Keep(index) | Op::Move(index) | Op::Delete(index) => {
+            let text = source[items[index].range.clone()].to_string();
+            Ok(renumber(text, index, count, numbering, &prefix))
+        }
+        Op::Replace(index, new_index) => {
+            let item = &items[index];
+            match old[index].splice(source, item, &new[new_index])? {
+                Some(text) => Ok(renumber(text, index, count, numbering, &prefix)),
+                None => {
+                    let prefix = line_prefix(source, item.range.start);
+                    render(&new[new_index], count, &prefix)
                 }
             }
-            Op::Insert(new_index) => {
-                let text = new[new_index].render(&marker_for(count), &prefix)?;
-                let text = text.trim_end_matches('\n').to_string();
-                with_line_breaks(text, line_break)
-            }
-        };
-        if matches!(op, Op::Insert(_) | Op::Move(_)) {
-            // The gap in the source is still to come.
-            gap.truncate(trim_blank_end(&gap).len());
-            deleted = false;
-            if count > 0 {
-                gap.push_str(new_gap);
-            }
-        } else if count == 0 {
-            if trim_blank_end(&gap).is_empty() {
-                gap.clear();
-            }
-        } else if !gap.contains('\n') {
-            gap = new_gap.clone();
         }
-        output.push_str(&gap);
-        output.push_str(&text);
-        gap.clear();
-        count += 1;
-    }
-    output.push_str(trim_blank_end(&gap));
-    output.push_str(&source[last.range.end..range.end]);
-    Ok(Some(output))
+        Op::Insert(new_index) => render(&new[new_index], count, &prefix),
+    };
+    join_items(source, range, &ranges, new_gap, ops, &mut write).map(Some)
 }
 
 /// Gives an item that was copied from the source the number it has now. Nothing

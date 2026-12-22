@@ -10,19 +10,25 @@
 //! No other files are ever read: an `include::` directive becomes a link to the
 //! file it names.
 
+mod lines;
+mod splice;
 mod writer;
 
+pub use splice::write_spliced;
 pub use writer::write;
 
 use crate::metadata::{Metadata, Value};
+use crate::source::{
+    Inner, SourceBlock, SourceCell, SourceDefinition, SourceDocument, SourceItem, SourceRow,
+};
 use crate::{
     html, ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, SourceFormat, Span,
     TableCell, TableRow,
 };
 use asciidoc_parser::blocks::{
-    AdmonitionBlock, Block, BreakType, ColumnStyle, CompoundDelimitedContext, FindBlocks, IsBlock,
-    ListBlock, ListItem, ListItemMarker, ListType, QuoteBlock, QuoteBlockType, SimpleBlockStyle,
-    TableBlock, TableCellContent,
+    AdmonitionBlock, Block, BreakType, ColumnStyle, CompoundDelimitedContext, DataFormat,
+    FindBlocks, IsBlock, ListBlock, ListItem, ListItemMarker, ListType, QuoteBlock, QuoteBlockType,
+    SimpleBlockStyle, TableBlock, TableCellContent,
 };
 use asciidoc_parser::document::InterpretedValue;
 use asciidoc_parser::inlines::{
@@ -30,7 +36,9 @@ use asciidoc_parser::inlines::{
     UiKind,
 };
 use asciidoc_parser::{HasSpan, Parser};
+use lines::Lines;
 use std::io::Read;
+use std::ops::Range;
 
 /// Parses AsciiDoc into a [`Document`].
 ///
@@ -54,21 +62,55 @@ use std::io::Read;
 pub fn parse<R: Read>(mut reader: R) -> crate::Result<Document> {
     let mut input = String::new();
     reader.read_to_string(&mut input)?;
+    Ok(build_document(&input).0)
+}
+
+/// Parses AsciiDoc and keeps its source, so that [`write_spliced`] can write an
+/// edited copy of the document without changing anything that wasn't edited.
+pub fn parse_with_source<R: Read>(mut reader: R) -> crate::Result<SourceDocument> {
+    let mut input = String::new();
+    reader.read_to_string(&mut input)?;
+    let (document, content_start, blocks) = build_document(&input);
+    Ok(SourceDocument::new(input, content_start, document, blocks))
+}
+
+/// Returns the document along with the end of its header, and which part of
+/// `source` the paragraphs came from. The title is a part of the header.
+fn build_document(source: &str) -> (Document, usize, Vec<SourceBlock>) {
     // The parser handles a few constructs differently if there are CRLFs.
-    let input = input.replace("\r\n", "\n");
-
+    let input = source.replace("\r\n", "\n");
     let parsed = Parser::default().parse(&input);
-    let mut paragraphs = Vec::new();
-    if let Some(title) = parsed.header().title_inlines() {
-        paragraphs.push(Paragraph::new_header1().with_content(convert_inlines(title)));
-    }
-    convert_blocks(parsed.child_blocks(), &mut paragraphs);
+    let lines = Lines::new(source, &parsed);
 
+    let header = parsed.header();
+    let mut output = Output::new(&lines, false);
+    let mut content_start = 0;
+    if !header.span().data().trim().is_empty() {
+        content_start = lines.range(header.span()).map_or(0, |range| range.end);
+    }
+    if let Some(title) = header.title_inlines() {
+        let start = output.paragraphs.len();
+        let title = Paragraph::new_header1().with_content(convert_inlines(title));
+        output.paragraphs.push(title);
+        let content = header.title_source().and_then(|span| lines.range(span));
+        let content = content.unwrap_or(content_start..content_start);
+        let range = lines.line_around(content.start);
+        output.add_source(start, Some(range), Some(content), Inner::Opaque);
+    }
+    output.convert_blocks(parsed.child_blocks());
+
+    let first_block = output
+        .blocks
+        .iter()
+        .find(|block| block.range.start >= content_start)
+        .map_or(source.len(), |block| block.range.start);
+    let content_start = lines::end_of_header(source, content_start, first_block);
     let metadata = convert_header(&parsed);
-    Ok(Document {
+    let document = Document {
         metadata: (!metadata.is_empty()).then_some(metadata),
-        paragraphs,
-    })
+        paragraphs: output.paragraphs,
+    };
+    (document, content_start, output.blocks)
 }
 
 fn convert_header(document: &asciidoc_parser::Document) -> Metadata {
@@ -117,93 +159,254 @@ fn convert_header(document: &asciidoc_parser::Document) -> Metadata {
     metadata
 }
 
-fn convert_blocks<'a, 'src: 'a>(
-    blocks: impl IntoIterator<Item = &'a Block<'src>>,
-    output: &mut Vec<Paragraph>,
-) {
-    for block in blocks {
-        convert_block(block, output);
+/// The paragraphs made from the blocks of a container, and where in the source
+/// they come from.
+struct Output<'a> {
+    paragraphs: Vec<Paragraph>,
+    blocks: Vec<SourceBlock>,
+    lines: &'a Lines<'a>,
+    is_list_item: bool,
+    /// Whether there's something in it with an unknown source.
+    is_incomplete: bool,
+}
+
+impl<'l> Output<'l> {
+    fn new(lines: &'l Lines<'l>, is_list_item: bool) -> Self {
+        Self {
+            paragraphs: Vec::new(),
+            blocks: Vec::new(),
+            lines,
+            is_list_item,
+            is_incomplete: false,
+        }
+    }
+
+    /// The content of a container inside of this one.
+    fn nested(&self) -> Self {
+        Self::new(self.lines, false)
+    }
+
+    /// Returns the paragraphs, and what they were made from.
+    fn finish(self) -> (Vec<Paragraph>, Inner) {
+        let inner = if self.is_incomplete {
+            Inner::Opaque
+        } else {
+            Inner::Blocks(self.blocks)
+        };
+        (self.paragraphs, inner)
+    }
+
+    /// Assigns a part of the source to all paragraphs since `start`.
+    fn add_source(
+        &mut self,
+        start: usize,
+        range: Option<Range<usize>>,
+        content: Option<Range<usize>>,
+        inner: Inner,
+    ) {
+        let paragraphs = start..self.paragraphs.len();
+        if paragraphs.is_empty() {
+            return;
+        }
+        let end = self.blocks.last().map_or(0, |block| block.range.end);
+        let range = range.filter(|range| range.start >= end && !range.is_empty());
+        self.is_incomplete |= range.is_none();
+        let Some(range) = range else {
+            // Better to replace too much than to lose track of something.
+            if let Some(previous) = self.blocks.last_mut() {
+                previous.paragraphs.end = paragraphs.end;
+                previous.inner = Inner::Opaque;
+                previous.content = previous.range.end..previous.range.end;
+            } else {
+                self.blocks.push(SourceBlock {
+                    range: 0..0,
+                    content: 0..0,
+                    paragraphs,
+                    inner: Inner::Opaque,
+                });
+            }
+            return;
+        };
+        let content = content
+            .filter(|content| range.start <= content.start && content.end <= range.end)
+            .unwrap_or(range.end..range.end);
+        self.blocks.push(SourceBlock {
+            range,
+            content,
+            paragraphs,
+            inner,
+        });
+    }
+
+    fn convert_blocks<'a, 'src: 'a>(&mut self, blocks: impl IntoIterator<Item = &'a Block<'src>>) {
+        for block in blocks {
+            self.convert_block(block);
+        }
+    }
+
+    fn convert_block(&mut self, block: &Block<'_>) {
+        if block.raw_context().as_ref() == "comment" {
+            return;
+        }
+        let start = self.paragraphs.len();
+        let mut range = self.lines.block_range(block.span());
+        let mut title_range = None;
+        // The title of a section is not a block title.
+        if !matches!(block, Block::Section(_)) {
+            if let Some(title) = block.title_content() {
+                let title = Span::new_styled(InlineStyle::Bold)
+                    .with_children(convert_inlines(title.inlines()));
+                self.paragraphs
+                    .push(Paragraph::new_text().with_content(vec![title]));
+                title_range = block.title_source().map(|span| self.lines.range(span));
+            }
+        }
+        let has_title = self.paragraphs.len() > start;
+
+        let mut content = None;
+        let mut inner = Inner::Opaque;
+        match block {
+            Block::Simple(simple) => {
+                let inlines = simple.content().inlines();
+                let source = simple.content().original();
+                if simple.style() == SimpleBlockStyle::Paragraph {
+                    content = self.lines.text_range(source);
+                    range = self.lines.text_range(block.span());
+                } else {
+                    content = self.lines.block_range(source);
+                }
+                self.paragraphs.push(match simple.style() {
+                    SimpleBlockStyle::Paragraph => {
+                        Paragraph::new_text().with_content(convert_inlines(inlines))
+                    }
+                    _ => convert_code(inlines),
+                });
+            }
+            Block::Section(section) => {
+                let text = convert_inlines(section.section_title_inlines());
+                let heading = match section.level() {
+                    0 => Paragraph::new_header1(),
+                    1 => Paragraph::new_header2(),
+                    2 => Paragraph::new_header3(),
+                    _ => Paragraph::new_text(),
+                };
+                self.paragraphs.push(heading.with_content(text));
+                let title = self.lines.range(section.section_title_source());
+                let end = title
+                    .as_ref()
+                    .map(|title| self.lines.line_around(title.start).end);
+                let range = range.zip(end).map(|(range, end)| range.start..end);
+                self.add_source(start, range, title, Inner::Opaque);
+                self.convert_blocks(section.child_blocks());
+                return;
+            }
+            Block::Preamble(preamble) => return self.convert_blocks(preamble.child_blocks()),
+            Block::Media(media) => {
+                let target = unescape_target(media.resolved_target());
+                let mut span = Span::new_styled(InlineStyle::Link).with_link_target(target);
+                if let Some(alt) = media.alt().filter(|alt| !alt.is_empty()) {
+                    span.children.push(Span::new_text(alt));
+                }
+                // The span of the block includes its title and attributes.
+                let source = block.span().data().trim_end();
+                let source = source.rsplit('\n').next().unwrap_or(source);
+                self.paragraphs
+                    .push(Paragraph::new_text().with_content(vec![keep_source(span, source)]));
+                content = range
+                    .as_ref()
+                    .map(|range| self.lines.line_around(range.end).start..range.end);
+            }
+            Block::List(list) => {
+                let (paragraph, items) = convert_list(list, self);
+                self.paragraphs.push(paragraph);
+                inner = items;
+            }
+            Block::ListItem(item) => return self.convert_blocks(item.child_blocks()),
+            Block::RawDelimited(raw) => {
+                let inlines = raw.content().inlines();
+                if block.raw_context().as_ref() == "pass" {
+                    let source = collect_text(inlines);
+                    match html::parse(source.as_bytes()) {
+                        Ok(document) => self.paragraphs.extend(document.paragraphs),
+                        Err(_) => self.paragraphs.push(convert_code(inlines)),
+                    }
+                    // What's inside is HTML.
+                    self.add_source(start, range, None, Inner::Opaque);
+                    return;
+                }
+                self.paragraphs.push(convert_code(inlines));
+            }
+            Block::CompoundDelimited(compound) => {
+                let is_open = compound.context_kind() == CompoundDelimitedContext::Open;
+                if is_open && !has_title && !self.is_list_item {
+                    return self.convert_blocks(compound.child_blocks());
+                }
+                let mut nested = self.nested();
+                nested.convert_blocks(compound.child_blocks());
+                let (paragraphs, blocks) = nested.finish();
+                if is_open {
+                    self.paragraphs.extend(paragraphs);
+                    let inner = match blocks {
+                        Inner::Blocks(blocks) if !has_title => Inner::Group(blocks),
+                        _ => Inner::Opaque,
+                    };
+                    self.add_source(start, range, None, inner);
+                    return;
+                }
+                inner = blocks;
+                self.paragraphs
+                    .push(Paragraph::new_quote().with_children(paragraphs));
+            }
+            Block::Admonition(admonition) => {
+                let (paragraph, blocks) = convert_admonition(admonition, self);
+                self.paragraphs.push(paragraph);
+                inner = blocks;
+            }
+            Block::Quote(quote) => {
+                let (paragraph, blocks) = convert_quote(quote, self);
+                self.paragraphs.push(paragraph);
+                inner = blocks;
+            }
+            Block::Table(table) => {
+                let (paragraph, rows) = convert_table(table, self.lines);
+                self.paragraphs.push(paragraph);
+                inner = rows;
+            }
+            Block::Break(rule) if rule.kind() == BreakType::Thematic => {
+                self.paragraphs.push(Paragraph::HorizontalRule);
+            }
+            // `Block` is not meant to be matched exhaustively. What's left are page
+            // breaks, the table of contents and attributes, which have no content.
+            _ => {}
+        }
+
+        if has_title && self.paragraphs.len() == start + 2 {
+            if let (Some(Some(title)), Some(range)) = (title_range, &range) {
+                let content = content.unwrap_or(range.end..range.end);
+                let body = Box::new(SourceBlock {
+                    range: range.clone(),
+                    content,
+                    paragraphs: 0..1,
+                    inner,
+                });
+                self.add_source(
+                    start,
+                    Some(range.clone()),
+                    None,
+                    Inner::Titled { title, body },
+                );
+                return;
+            }
+        }
+        self.add_source(start, range, content, inner);
     }
 }
 
-fn convert_block(block: &Block<'_>, output: &mut Vec<Paragraph>) {
-    if block.raw_context().as_ref() == "comment" {
-        return;
-    }
-    // The title of a section is not a block title.
-    if !matches!(block, Block::Section(_)) {
-        if let Some(title) = block.title_content() {
-            let title =
-                Span::new_styled(InlineStyle::Bold).with_children(convert_inlines(title.inlines()));
-            output.push(Paragraph::new_text().with_content(vec![title]));
-        }
-    }
-
-    match block {
-        Block::Simple(simple) => {
-            let inlines = simple.content().inlines();
-            output.push(match simple.style() {
-                SimpleBlockStyle::Paragraph => {
-                    Paragraph::new_text().with_content(convert_inlines(inlines))
-                }
-                _ => convert_code(inlines),
-            });
-        }
-        Block::Section(section) => {
-            let content = convert_inlines(section.section_title_inlines());
-            let heading = match section.level() {
-                0 => Paragraph::new_header1(),
-                1 => Paragraph::new_header2(),
-                2 => Paragraph::new_header3(),
-                _ => Paragraph::new_text(),
-            };
-            output.push(heading.with_content(content));
-            convert_blocks(section.child_blocks(), output);
-        }
-        Block::Preamble(preamble) => convert_blocks(preamble.child_blocks(), output),
-        Block::Media(media) => {
-            let target = unescape_target(media.resolved_target());
-            let mut span = Span::new_styled(InlineStyle::Link).with_link_target(target);
-            if let Some(alt) = media.alt().filter(|alt| !alt.is_empty()) {
-                span.children.push(Span::new_text(alt));
-            }
-            // The span of the block includes its title and attributes.
-            let source = block.span().data().trim_end();
-            let source = source.rsplit('\n').next().unwrap_or(source);
-            output.push(Paragraph::new_text().with_content(vec![keep_source(span, source)]));
-        }
-        Block::List(list) => output.push(convert_list(list)),
-        Block::ListItem(item) => convert_blocks(item.child_blocks(), output),
-        Block::RawDelimited(raw) => {
-            let inlines = raw.content().inlines();
-            if block.raw_context().as_ref() == "pass" {
-                let source = collect_text(inlines);
-                match html::parse(source.as_bytes()) {
-                    Ok(document) => output.extend(document.paragraphs),
-                    Err(_) => output.push(convert_code(inlines)),
-                }
-            } else {
-                output.push(convert_code(inlines));
-            }
-        }
-        Block::CompoundDelimited(compound) => match compound.context_kind() {
-            CompoundDelimitedContext::Open => convert_blocks(compound.child_blocks(), output),
-            _ => {
-                let mut children = Vec::new();
-                convert_blocks(compound.child_blocks(), &mut children);
-                output.push(Paragraph::new_quote().with_children(children));
-            }
-        },
-        Block::Admonition(admonition) => output.push(convert_admonition(admonition)),
-        Block::Quote(quote) => output.push(convert_quote(quote)),
-        Block::Table(table) => output.push(convert_table(table)),
-        Block::Break(rule) if rule.kind() == BreakType::Thematic => {
-            output.push(Paragraph::HorizontalRule);
-        }
-        // `Block` is not meant to be matched exhaustively. What's left are page
-        // breaks, the table of contents and attributes, which have no content.
-        _ => {}
-    }
+/// The paragraphs of something for which the source doesn't matter.
+fn convert_to_paragraphs(blocks: &[Block<'_>], lines: &Lines) -> Vec<Paragraph> {
+    let mut output = Output::new(lines, false);
+    output.convert_blocks(blocks);
+    output.paragraphs
 }
 
 fn convert_code(inlines: &[InlineNode<'_>]) -> Paragraph {
@@ -216,34 +419,62 @@ fn convert_code(inlines: &[InlineNode<'_>]) -> Paragraph {
     Paragraph::new_code_block().with_content(content)
 }
 
-fn convert_admonition(admonition: &AdmonitionBlock<'_>) -> Paragraph {
+/// The source of a quote with a single paragraph that has no block of its own.
+fn source_of_text(content: Option<Range<usize>>) -> Inner {
+    content.map_or(Inner::Opaque, |content| {
+        Inner::Blocks(vec![SourceBlock {
+            range: content.clone(),
+            content,
+            paragraphs: 0..1,
+            inner: Inner::Opaque,
+        }])
+    })
+}
+
+fn convert_admonition(admonition: &AdmonitionBlock<'_>, output: &Output) -> (Paragraph, Inner) {
     let label = |suffix: &str| {
         let text = format!("{}{suffix}", admonition.label());
         Span::new_styled(InlineStyle::Bold).with_children(vec![Span::new_text(text)])
     };
-    let mut children = Vec::new();
-    if let Some(content) = admonition.content() {
+    let (children, inner) = if let Some(content) = admonition.content() {
         let mut spans = vec![label(":"), Span::new_text(" ")];
         spans.extend(convert_inlines(content.inlines()));
-        children.push(Paragraph::new_text().with_content(spans));
+        (
+            vec![Paragraph::new_text().with_content(spans)],
+            source_of_text(output.lines.text_range(content.original())),
+        )
     } else {
-        children.push(Paragraph::new_text().with_content(vec![label("")]));
-        convert_blocks(admonition.child_blocks(), &mut children);
-    }
-    Paragraph::new_quote().with_children(children)
+        let mut nested = output.nested();
+        nested
+            .paragraphs
+            .push(Paragraph::new_text().with_content(vec![label("")]));
+        nested.convert_blocks(admonition.child_blocks());
+        nested.finish()
+    };
+    (Paragraph::new_quote().with_children(children), inner)
 }
 
-fn convert_quote(quote: &QuoteBlock<'_>) -> Paragraph {
-    let mut children = Vec::new();
+fn convert_quote(quote: &QuoteBlock<'_>, output: &Output) -> (Paragraph, Inner) {
+    let mut nested = output.nested();
+    let mut text_source = None;
     if let Some(content) = quote.content() {
+        let is_verse = quote.kind() == QuoteBlockType::Verse;
         let mut converter = InlineConverter {
-            keep_line_breaks: quote.kind() == QuoteBlockType::Verse,
+            keep_line_breaks: is_verse,
             ..Default::default()
         };
         converter.convert(content.inlines());
-        children.push(Paragraph::new_text().with_content(converter.finish()));
+        nested
+            .paragraphs
+            .push(Paragraph::new_text().with_content(converter.finish()));
+        // The lines of a verse work differently from those of a paragraph.
+        text_source = Some(if is_verse {
+            Inner::Opaque
+        } else {
+            source_of_text(output.lines.text_range(content.original()))
+        });
     }
-    convert_blocks(quote.child_blocks(), &mut children);
+    nested.convert_blocks(quote.child_blocks());
 
     let sources = [quote.attribution_inlines(), quote.citetitle_inlines()];
     let mut attribution = Vec::new();
@@ -253,9 +484,13 @@ fn convert_quote(quote: &QuoteBlock<'_>) -> Paragraph {
         attribution.extend(convert_inlines(source));
     }
     if !attribution.is_empty() {
-        children.push(Paragraph::new_text().with_content(attribution));
+        nested
+            .paragraphs
+            .push(Paragraph::new_text().with_content(attribution));
     }
-    Paragraph::new_quote().with_children(children)
+    let (children, blocks) = nested.finish();
+    let inner = text_source.unwrap_or(blocks);
+    (Paragraph::new_quote().with_children(children), inner)
 }
 
 fn list_items<'a, 'src>(
@@ -267,87 +502,206 @@ fn list_items<'a, 'src>(
     })
 }
 
-fn convert_list(list: &ListBlock<'_>) -> Paragraph {
+/// Converts the blocks of a list item. Also returns their source and, if there is
+/// one, that of the text next to the marker.
+fn convert_item(
+    item: &ListItem<'_>,
+    output: &Output,
+) -> (Vec<Paragraph>, Option<Vec<SourceBlock>>, Range<usize>) {
+    let mut nested = Output::new(output.lines, true);
+    nested.convert_blocks(item.child_blocks());
+    let (paragraphs, inner) = nested.finish();
+    let Inner::Blocks(blocks) = inner else {
+        return (paragraphs, None, 0..0);
+    };
+    let text = match (item.child_blocks().next(), blocks.first()) {
+        (Some(Block::Simple(simple)), Some(block))
+            if simple.style() == SimpleBlockStyle::Paragraph && block.paragraphs == (0..1) =>
+        {
+            block.content.clone()
+        }
+        _ => 0..0,
+    };
+    (paragraphs, Some(blocks), text)
+}
+
+/// From the marker of an item to its end.
+fn item_range(item: &ListItem<'_>, lines: &Lines) -> Option<Range<usize>> {
+    let marker = lines.range(item.list_item_marker().span())?;
+    let range = lines.range(item.span())?;
+    (range.start <= marker.start && marker.start < range.end).then_some(marker.start..range.end)
+}
+
+/// Looks for the brackets of a checkbox between a marker and the text.
+fn checkbox_range(source: &str, range: &Range<usize>, text: &Range<usize>) -> Option<Range<usize>> {
+    let end = if text.is_empty() {
+        range.end
+    } else {
+        text.start
+    };
+    let start = range.start + source.get(range.start..end)?.find('[')?;
+    let end = start + source[start..end].find(']')? + 1;
+    Some(start..end)
+}
+
+fn convert_list(list: &ListBlock<'_>, output: &Output) -> (Paragraph, Inner) {
     match list.kind() {
-        ListType::Description => return convert_definition_list(list),
+        ListType::Description => return convert_definition_list(list, output),
         ListType::Unordered => {
-            if let Some(items) = convert_checklist(list) {
-                return Paragraph::new_checklist().with_checklist_items(items);
+            if let Some((items, inner)) = convert_checklist(list, output.lines) {
+                return (
+                    Paragraph::new_checklist().with_checklist_items(items),
+                    inner,
+                );
             }
         }
         _ => {}
     }
 
-    let entries = list_items(list)
-        .map(|item| {
-            let mut entry = Vec::new();
-            convert_blocks(item.child_blocks(), &mut entry);
-            // A list that is not a checklist can still have checkboxes.
-            if let Some(checked) = item.checkbox() {
-                let marker = Span::new_text(if checked { "[x] " } else { "[ ] " });
-                match entry.first_mut() {
-                    Some(Paragraph::Text { content }) => content.insert(0, marker),
-                    _ => entry.insert(0, Paragraph::new_text().with_content(vec![marker])),
+    let mut sources = Some(Vec::new());
+    let mut entries = Vec::new();
+    for item in list_items(list) {
+        let (mut entry, blocks, text) = convert_item(item, output);
+        let mut checkbox = None;
+        let range = item_range(item, output.lines);
+        // A list that is not a checklist can still have checkboxes.
+        if let Some(checked) = item.checkbox() {
+            let marker = Span::new_text(if checked { "[x] " } else { "[ ] " });
+            match entry.first_mut() {
+                Some(Paragraph::Text { content }) if !text.is_empty() => content.insert(0, marker),
+                _ => {
+                    entry.insert(0, Paragraph::new_text().with_content(vec![marker]));
+                    sources = None;
                 }
             }
-            entry
-        })
-        .collect();
-    if list.kind() == ListType::Unordered {
+            checkbox = range
+                .as_ref()
+                .and_then(|range| checkbox_range(output.lines.source, range, &text));
+            if checkbox.is_none() {
+                sources = None;
+            }
+        }
+        entries.push(entry);
+        sources = sources.zip(range).map(|(mut sources, range)| {
+            sources.push(SourceItem {
+                range,
+                content: text,
+                checkbox,
+                blocks: blocks.unwrap_or_default(),
+            });
+            sources
+        });
+    }
+    let inner = sources.map_or(Inner::Opaque, Inner::Items);
+    let paragraph = if list.kind() == ListType::Unordered {
         Paragraph::new_unordered_list().with_entries(entries)
     } else {
         Paragraph::new_ordered_list().with_entries(entries)
-    }
+    };
+    (paragraph, inner)
 }
 
 /// Converts a list to checklist items. Returns `None` if there is anything in it
 /// that doesn't fit into a checklist.
-fn convert_checklist(list: &ListBlock<'_>) -> Option<Vec<ChecklistItem>> {
+fn convert_checklist(list: &ListBlock<'_>, lines: &Lines) -> Option<(Vec<ChecklistItem>, Inner)> {
     if list.kind() != ListType::Unordered {
         return None;
     }
-    list_items(list)
-        .map(|item| {
-            let mut result = ChecklistItem::new(item.checkbox()?);
-            for (idx, block) in item.child_blocks().enumerate() {
-                match block {
-                    Block::Simple(simple)
-                        if idx == 0 && simple.style() == SimpleBlockStyle::Paragraph =>
-                    {
-                        result.content = convert_inlines(simple.content().inlines());
-                    }
-                    Block::List(nested) if nested.title_content().is_none() => {
-                        result.children.extend(convert_checklist(nested)?);
-                    }
-                    _ => return None,
+    let mut items = Vec::new();
+    let mut sources = Some(Vec::new());
+    for item in list_items(list) {
+        let mut result = ChecklistItem::new(item.checkbox()?);
+        let mut text = 0..0;
+        let mut blocks = Vec::new();
+        for (idx, block) in item.child_blocks().enumerate() {
+            match block {
+                Block::Simple(simple)
+                    if idx == 0 && simple.style() == SimpleBlockStyle::Paragraph =>
+                {
+                    result.content = convert_inlines(simple.content().inlines());
+                    let source = simple.content().original();
+                    text = lines.text_range(source).unwrap_or(0..0);
                 }
+                Block::List(nested) if nested.title_content().is_none() => {
+                    let (children, inner) = convert_checklist(nested, lines)?;
+                    let start = result.children.len();
+                    result.children.extend(children);
+                    match lines.block_range(nested.span()) {
+                        Some(range) => blocks.push(SourceBlock {
+                            content: range.end..range.end,
+                            range,
+                            paragraphs: start..result.children.len(),
+                            inner,
+                        }),
+                        None => sources = None,
+                    }
+                }
+                _ => return None,
             }
-            Some(result)
-        })
-        .collect()
+        }
+        items.push(result);
+        let range = item_range(item, lines);
+        sources = sources.zip(range).map(|(mut sources, range)| {
+            sources.push(SourceItem {
+                checkbox: checkbox_range(lines.source, &range, &text),
+                range,
+                content: text,
+                blocks,
+            });
+            sources
+        });
+    }
+    Some((items, sources.map_or(Inner::Opaque, Inner::Items)))
 }
 
-fn convert_definition_list(list: &ListBlock<'_>) -> Paragraph {
+fn convert_definition_list(list: &ListBlock<'_>, output: &Output) -> (Paragraph, Inner) {
     let mut items = Vec::new();
+    let mut sources = Vec::new();
+    let mut is_complete = true;
     let mut current = DefinitionItem::new();
+    let mut source: Option<SourceDefinition> = None;
     for item in list_items(list) {
+        let range = item_range(item, output.lines);
+        is_complete &= range.is_some();
+        let range = range.unwrap_or(0..0);
+        let source_item = source.get_or_insert_with(|| SourceDefinition {
+            range: range.clone(),
+            terms: Vec::new(),
+            blocks: Vec::new(),
+        });
+        source_item.range.end = range.end;
         if let ListItemMarker::DefinedTerm { term, .. } = item.list_item_marker() {
             current.add_term(convert_inlines(term.inlines()));
+            let term = output.lines.range(term.original());
+            is_complete &= term.is_some();
+            source_item.terms.extend(term);
         }
-        convert_blocks(item.child_blocks(), &mut current.definition);
+        let (paragraphs, blocks, _) = convert_item(item, output);
+        current.definition.extend(paragraphs);
+        source_item.blocks = blocks.unwrap_or_default();
         // Terms without a definition of their own share the next one.
         if !current.definition.is_empty() || item.has_empty_principal_text() {
             items.push(std::mem::take(&mut current));
+            sources.extend(source.take());
         }
     }
     if !current.terms.is_empty() {
         items.push(current);
+        sources.extend(source);
     }
-    Paragraph::DefinitionList { items }
+    let inner = if is_complete {
+        Inner::Definitions(sources)
+    } else {
+        Inner::Opaque
+    };
+    (Paragraph::DefinitionList { items }, inner)
 }
 
-fn convert_table(table: &TableBlock<'_>) -> Paragraph {
+fn convert_table(table: &TableBlock<'_>, lines: &Lines) -> (Paragraph, Inner) {
     let mut rows = Vec::new();
+    let mut sources: Vec<SourceRow> = Vec::new();
+    let mut is_complete = table.data_format() == DataFormat::Psv;
+    let mut position = 0;
     // For each column, the number of rows a cell from above still reaches into.
     let mut occupied: Vec<usize> = vec![0; table.columns().len()];
     let header = table.header_row();
@@ -366,11 +720,30 @@ fn convert_table(table: &TableBlock<'_>) -> Paragraph {
                 cells.push(TableCell::new(is_header_row));
             }
         };
+        let mut source_cells = Vec::new();
+        let is_attached = occupied.iter().any(|rows| *rows > 0);
+        let mut row_range: Option<Range<usize>> = None;
         for source in source_row.cells() {
             fill(&mut cells, &mut occupied);
             let style = source.style();
             let is_header = is_header_row || style == ColumnStyle::Header;
-            let content = convert_cell(source.content(), is_header_row, style);
+            let content = convert_cell(source.content(), is_header_row, style, lines);
+            match cell_range(source, lines) {
+                // Cells can be repeated.
+                Some((outer, range)) if range.start >= position => {
+                    position = range.end.max(range.start + 1);
+                    row_range.get_or_insert(outer.clone()).end = outer.end;
+                    source_cells.push(SourceCell {
+                        range,
+                        column: cells.len(),
+                        style: match is_header_row {
+                            true => InlineStyle::None,
+                            false => style_of_column(style),
+                        },
+                    });
+                }
+                _ => is_complete = false,
+            }
             for column in 0..source.colspan().max(1) {
                 if let Some(rows_left) = occupied.get_mut(cells.len()) {
                     *rows_left = source.rowspan().saturating_sub(1);
@@ -383,30 +756,73 @@ fn convert_table(table: &TableBlock<'_>) -> Paragraph {
             }
         }
         fill(&mut cells, &mut occupied);
+        // Rows can only be moved around if each of them has its own lines.
+        let row_range = row_range.filter(|range| {
+            let line_start = lines.line_around(range.start).start;
+            let previous = sources.last().and_then(|row| row.cells.last());
+            previous.is_none_or(|cell| cell.range.end <= line_start)
+        });
+        let row_range = row_range.map(|range| lines.line_around(range.start).start..range.end);
         rows.push(TableRow::new().with_cells(cells));
+        sources.push(SourceRow {
+            range: row_range,
+            is_attached,
+            cells: source_cells,
+        });
     }
-    Paragraph::Table { rows }
+    let inner = if is_complete {
+        Inner::Rows(sources)
+    } else {
+        Inner::Opaque
+    };
+    (Paragraph::Table { rows }, inner)
 }
 
-fn convert_cell(content: &TableCellContent<'_>, is_header: bool, style: ColumnStyle) -> Vec<Span> {
+/// The place of a cell in the source, with and without the space around its text.
+fn cell_range(
+    cell: &asciidoc_parser::blocks::TableCell<'_>,
+    lines: &Lines,
+) -> Option<(Range<usize>, Range<usize>)> {
+    let outer = lines.range(cell.span())?;
+    let text = &lines.source[outer.clone()];
+    let start = outer.start + text.len() - text.trim_start_matches([' ', '\t']).len();
+    let end = outer.start + text.trim_end().len();
+    let inner = if start < end {
+        start..end
+    } else {
+        start..start
+    };
+    Some((outer.start..end.max(outer.start), inner))
+}
+
+/// What all of the text in a cell looks like.
+fn style_of_column(style: ColumnStyle) -> InlineStyle {
+    match style {
+        ColumnStyle::Strong => InlineStyle::Bold,
+        ColumnStyle::Emphasis => InlineStyle::Italic,
+        ColumnStyle::Monospace | ColumnStyle::Literal => InlineStyle::Code,
+        _ => InlineStyle::None,
+    }
+}
+
+fn convert_cell(
+    content: &TableCellContent<'_>,
+    is_header: bool,
+    style: ColumnStyle,
+    lines: &Lines,
+) -> Vec<Span> {
     let spans = match content {
         TableCellContent::Simple(content) => convert_inlines(content.inlines()),
         TableCellContent::AsciiDoc(cell) => {
-            let mut paragraphs = Vec::new();
-            convert_blocks(cell.blocks(), &mut paragraphs);
+            let paragraphs = convert_to_paragraphs(cell.blocks(), lines);
             let mut spans = Vec::new();
             flatten_paragraphs(paragraphs, &mut spans);
             spans
         }
         _ => Vec::new(),
     };
-    let style = match style {
-        ColumnStyle::Strong => InlineStyle::Bold,
-        ColumnStyle::Emphasis => InlineStyle::Italic,
-        ColumnStyle::Monospace | ColumnStyle::Literal => InlineStyle::Code,
-        _ => return spans,
-    };
-    if is_header || spans.is_empty() {
+    let style = style_of_column(style);
+    if is_header || spans.is_empty() || style == InlineStyle::None {
         return spans;
     }
     vec![Span::new_styled(style).with_children(spans)]

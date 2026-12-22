@@ -106,3 +106,7 @@ required-features = ["markdown"]
 [[test]]
 name = "asciidoc"
 required-features = ["asciidoc"]
+
+[[test]]
+name = "asciidoc_splicing"
+required-features = ["asciidoc"]

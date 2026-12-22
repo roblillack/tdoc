@@ -112,6 +112,10 @@ A few things to be aware of:
 - When writing, text that looks like markup is escaped, but apostrophes are not. AsciiDoc
   turns `it's` into `it’s`.
 
+To save an edited document without losing any of this, use `asciidoc::parse_with_source`
+and `asciidoc::write_spliced`. They keep the source of everything that was not edited, along
+with the attributes and delimiters of what was.
+
 ## Document model
 
 Whatever format you read, tdoc parses it into the same document tree, a hierarchy of elements

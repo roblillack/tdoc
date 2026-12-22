@@ -1,5 +1,7 @@
 //! Writing AsciiDoc.
 
+use super::is_block_macro;
+use super::lines::is_directive;
 use crate::inline::merge_adjacent_spans;
 use crate::metadata::{Metadata, Value};
 use crate::{ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, SourceFormat, Span};
@@ -50,7 +52,7 @@ pub fn write<W: Write>(writer: &mut W, document: &Document) -> std::io::Result<(
     writer.write_all(output.as_bytes())
 }
 
-fn write_attributes(output: &mut String, metadata: &Metadata) {
+pub(super) fn write_attributes(output: &mut String, metadata: &Metadata) {
     for (key, value) in metadata {
         let name: String = key
             .chars()
@@ -95,16 +97,18 @@ fn scalar(value: &Value) -> Option<String> {
 /// Where a block is. Nested lists and quotes are told apart by the length of
 /// their markers.
 #[derive(Clone, Copy, Default)]
-struct Context {
-    bullets: usize,
-    numbers: usize,
-    definitions: usize,
-    quotes: usize,
+pub(super) struct Context {
+    pub bullets: usize,
+    pub numbers: usize,
+    pub definitions: usize,
+    pub quotes: usize,
     /// Sections are not allowed inside of other blocks.
-    is_nested: bool,
+    pub is_nested: bool,
+    /// Open blocks can't be inside of each other.
+    pub is_in_open_block: bool,
 }
 
-fn is_list(paragraph: &Paragraph) -> bool {
+pub(super) fn is_list(paragraph: &Paragraph) -> bool {
     matches!(
         paragraph,
         Paragraph::OrderedList { .. }
@@ -130,7 +134,7 @@ fn write_blocks(output: &mut String, paragraphs: &[Paragraph], context: Context)
     }
 }
 
-fn write_block(output: &mut String, paragraph: &Paragraph, context: Context) {
+pub(super) fn write_block(output: &mut String, paragraph: &Paragraph, context: Context) {
     match paragraph {
         Paragraph::Text { content } => {
             output.push_str(&render_text(content));
@@ -172,6 +176,7 @@ fn write_block(output: &mut String, paragraph: &Paragraph, context: Context) {
             let context = Context {
                 quotes: context.quotes + 1,
                 is_nested: true,
+                is_in_open_block: context.is_in_open_block,
                 ..Context::default()
             };
             output.push_str(&format!("{delimiter}\n"));
@@ -191,41 +196,49 @@ fn write_heading(output: &mut String, marker: &str, content: &[Span], context: C
 }
 
 fn write_code_block(output: &mut String, content: &[Span]) {
-    // The preprocessor doesn't care about blocks.
-    static DIRECTIVE: Lazy<Regex> =
-        Lazy::new(|| Regex::new(r"^(?:include|ifdef|ifndef|ifeval|endif)::.*\[.*\]\s*$").unwrap());
+    let lines = code_lines(content);
+    let delimiter = unique_delimiter("----", &lines);
+    output.push_str(&format!("{delimiter}\n"));
+    for line in lines {
+        output.push_str(&line);
+        output.push('\n');
+    }
+    output.push_str(&format!("{delimiter}\n"));
+}
 
+/// The lines of a code block.
+pub(super) fn code_lines(content: &[Span]) -> Vec<String> {
     let mut text = String::new();
     for span in content {
         collect_text(span, &mut text);
     }
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let text = text.strip_suffix('\n').unwrap_or(&text);
-
-    let longest = text
-        .lines()
-        .map(str::trim_end)
-        .filter(|line| line.chars().all(|ch| ch == '-'))
-        .map(str::len)
-        .max()
-        .unwrap_or(0);
-    let delimiter = "-".repeat((longest + 1).max(4));
-    output.push_str(&format!("{delimiter}\n"));
-    if !text.is_empty() {
-        for line in text.split('\n') {
-            if DIRECTIVE.is_match(line) {
-                output.push('\\');
-            }
-            output.push_str(line);
-            output.push('\n');
-        }
+    if text.is_empty() {
+        return Vec::new();
     }
-    output.push_str(&format!("{delimiter}\n"));
+    // The preprocessor doesn't care about blocks.
+    text.split('\n')
+        .map(|line| match is_directive(line) {
+            true => format!("\\{line}"),
+            false => line.to_string(),
+        })
+        .collect()
 }
 
-fn write_item(output: &mut String, marker: &str, entry: &[Paragraph], context: Context) {
+/// Makes a delimiter longer until none of the lines looks like it.
+pub(super) fn unique_delimiter(delimiter: &str, lines: &[String]) -> String {
+    let mut delimiter = delimiter.to_string();
+    while lines.iter().any(|line| line.trim_end() == delimiter) {
+        let last = delimiter.chars().last().unwrap_or('-');
+        delimiter.push(last);
+    }
+    delimiter
+}
+
+pub(super) fn write_item(output: &mut String, marker: &str, entry: &[Paragraph], context: Context) {
     let (text, attached) = match entry.split_first() {
-        Some((Paragraph::Text { content }, rest)) => (render_text(content), rest),
+        Some((Paragraph::Text { content }, rest)) => (render_attached_text(content), rest),
         _ => (EMPTY.to_string(), entry),
     };
     output.push_str(&format!("{marker} {text}\n"));
@@ -236,18 +249,62 @@ fn write_item(output: &mut String, marker: &str, entry: &[Paragraph], context: C
 fn write_attached_blocks(output: &mut String, blocks: &[Paragraph], context: Context) {
     // How many lists have to be left to get back to the current item.
     let mut depth = 0;
+    let mut previous: Option<(&Paragraph, usize)> = None;
     for (idx, block) in blocks.iter().enumerate() {
         if idx > 0 || !is_list(block) {
+            if let Some((_, start)) = previous.filter(|(list, _)| needs_open_block(list, context)) {
+                let text = output.split_off(start);
+                let marker = if output.ends_with("+\n") { "" } else { "+\n" };
+                output.push_str(&format!("{marker}--\n{text}--\n"));
+                depth = 0;
+            }
             output.push_str(&"\n".repeat(depth));
             output.push_str("+\n");
         }
+        previous = Some((block, output.len()));
         write_block(output, block, context);
         depth = list_depth(block);
     }
 }
 
+/// Whether nothing can be attached to the item a list is in, unless the list is
+/// enclosed in an open block. Blank lines only lead back from the innermost item if
+/// there's nothing attached to that one. Otherwise, it's a single level at most, and
+/// none at all after an image.
+pub(super) fn needs_open_block(list: &Paragraph, context: Context) -> bool {
+    fn last_entry(block: &Paragraph) -> Option<&[Paragraph]> {
+        match block {
+            Paragraph::OrderedList { entries } | Paragraph::UnorderedList { entries } => {
+                entries.last().map(Vec::as_slice)
+            }
+            Paragraph::DefinitionList { items } => {
+                items.last().map(|item| item.definition.as_slice())
+            }
+            _ => None,
+        }
+    }
+    let mut depth = 0;
+    let mut block = list;
+    let mut is_attached = false;
+    while let Some(entry) = last_entry(block) {
+        depth += 1;
+        let Some(last) = entry.last() else {
+            return false;
+        };
+        is_attached = entry.len() > 1 || !matches!(last, Paragraph::Text { .. });
+        block = last;
+    }
+    let is_image = matches!(block, Paragraph::Text { content }
+        if matches!(content.as_slice(), [span]
+            if span.raw_source(SourceFormat::AsciiDoc).is_some_and(is_block_macro)));
+    is_attached
+        && !context.is_in_open_block
+        && !matches!(block, Paragraph::Checklist { .. })
+        && (depth > 1 || (depth == 1 && is_image))
+}
+
 /// Counts the lists that are still open after writing the given block.
-fn list_depth(block: &Paragraph) -> usize {
+pub(super) fn list_depth(block: &Paragraph) -> usize {
     fn checklist_depth(items: &[ChecklistItem]) -> usize {
         items
             .last()
@@ -262,19 +319,25 @@ fn list_depth(block: &Paragraph) -> usize {
     last_entry.map_or(0, |entry| 1 + entry.last().map_or(0, list_depth))
 }
 
-fn write_checklist(output: &mut String, items: &[ChecklistItem], level: usize) {
+pub(super) fn write_checklist(output: &mut String, items: &[ChecklistItem], level: usize) {
     for item in items {
         let marker = "*".repeat(level);
         let state = if item.checked { 'x' } else { ' ' };
-        let text = render_text(&item.content);
+        let text = render_attached_text(&item.content);
         output.push_str(&format!("{marker} [{state}] {text}\n"));
         write_checklist(output, &item.children, level + 1);
     }
 }
 
-fn write_definition_list(output: &mut String, items: &[DefinitionItem], context: Context) {
-    const MARKERS: [&str; 4] = ["::", ":::", "::::", ";;"];
-    let marker = MARKERS[context.definitions.min(MARKERS.len() - 1)];
+/// The markers for definition lists, by their depth.
+pub(super) const DEFINITION_MARKERS: [&str; 4] = ["::", ":::", "::::", ";;"];
+
+pub(super) fn write_definition_list(
+    output: &mut String,
+    items: &[DefinitionItem],
+    context: Context,
+) {
+    let marker = DEFINITION_MARKERS[context.definitions.min(DEFINITION_MARKERS.len() - 1)];
     let context = Context {
         definitions: context.definitions + 1,
         is_nested: true,
@@ -294,7 +357,7 @@ fn write_definition_list(output: &mut String, items: &[DefinitionItem], context:
         }
         match item.definition.split_first() {
             Some((Paragraph::Text { content }, rest)) => {
-                output.push_str(&format!(" {}\n", render_text(content)));
+                output.push_str(&format!(" {}\n", render_attached_text(content)));
                 write_attached_blocks(output, rest, context);
             }
             Some(_) => {
@@ -327,28 +390,34 @@ fn write_table(output: &mut String, rows: &[crate::TableRow]) {
             if cell.is_header && !(has_header && row_idx == 0) {
                 output.push('h');
             }
-            let text = Renderer::render(&cell.content, false);
-            let lines: Vec<_> = text
-                .split('\n')
-                .map(|line| {
-                    if line.starts_with("//") {
-                        format!("{EMPTY}{line}")
-                    } else {
-                        line.replace('|', "\\|")
-                    }
-                })
-                .collect();
-            output.push_str(&format!("|{}\n", lines.join("\n")));
+            output.push_str(&format!("|{}\n", render_cell(&cell.content)));
         }
     }
     output.push_str("|===\n");
 }
 
+pub(super) fn render_cell(content: &[Span]) -> String {
+    let mut content = content.to_vec();
+    content.iter_mut().for_each(make_inline);
+    let text = Renderer::render(&content, false);
+    let lines: Vec<_> = text
+        .split('\n')
+        .map(|line| {
+            if line.starts_with("//") {
+                format!("{EMPTY}{line}")
+            } else {
+                line.replace('|', "\\|")
+            }
+        })
+        .collect();
+    lines.join("\n")
+}
+
 /// Expands to nothing, but keeps what follows from being at the start of a line.
-const EMPTY: &str = "{empty}";
+pub(super) const EMPTY: &str = "{empty}";
 
 /// Renders the content of a paragraph, which can have multiple lines.
-fn render_text(spans: &[Span]) -> String {
+pub(super) fn render_text(spans: &[Span]) -> String {
     let text = Renderer::render(spans, false);
     if text.trim().is_empty() {
         return EMPTY.to_string();
@@ -357,8 +426,16 @@ fn render_text(spans: &[Span]) -> String {
     lines.join("\n")
 }
 
+/// Like [`render_text`], but for text that has something in front of it, so it can't
+/// be a block of its own.
+pub(super) fn render_attached_text(spans: &[Span]) -> String {
+    let mut spans = spans.to_vec();
+    spans.iter_mut().for_each(make_inline);
+    render_text(&spans)
+}
+
 /// Renders content that has to be on a single line.
-fn render_line(spans: &[Span]) -> String {
+pub(super) fn render_line(spans: &[Span]) -> String {
     let text = Renderer::render(spans, true);
     if text.trim().is_empty() {
         return EMPTY.to_string();
@@ -367,7 +444,7 @@ fn render_line(spans: &[Span]) -> String {
 }
 
 /// Makes sure that a line of text isn't taken for the start of another block.
-fn guard_line(line: &str) -> String {
+pub(super) fn guard_line(line: &str) -> String {
     static BLOCK_START: Lazy<Regex> = Lazy::new(|| {
         Regex::new(concat!(
             r"^(?:\s",
@@ -470,6 +547,20 @@ fn count_marks(span: &Span, counts: &mut [usize; MARKS.len()]) {
     }
 }
 
+/// The source of a block doesn't work next to other text.
+fn make_inline(span: &mut Span) {
+    let Some(raw) = &mut span.raw else {
+        return;
+    };
+    if raw.format != SourceFormat::AsciiDoc || !is_block_macro(&raw.text) {
+        return;
+    }
+    match raw.text.strip_prefix("image::") {
+        Some(rest) => raw.text = format!("image:{rest}"),
+        None => span.raw = None,
+    }
+}
+
 struct Renderer {
     output: String,
     /// How often each of the marks is used in the whole paragraph.
@@ -491,7 +582,10 @@ enum Hash {
 
 impl Renderer {
     fn render(spans: &[Span], single_line: bool) -> String {
-        let spans = merge_adjacent_spans(spans);
+        let mut spans = merge_adjacent_spans(spans);
+        if spans.len() > 1 || single_line {
+            spans.iter_mut().for_each(make_inline);
+        }
         let mut counts = [0; MARKS.len()];
         for span in &spans {
             count_marks(span, &mut counts);
