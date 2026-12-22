@@ -12,10 +12,10 @@ use super::writer::{
 };
 use crate::metadata::Metadata;
 use crate::source::{
-    checklist_similarity, entry_similarity, group, is_empty, join_items, line_break, plain_text,
-    plan, similarity, splice_blocks, text_similarity, with_line_breaks, Container, ContainerKind,
-    Inner, Op, SourceBlock, SourceCell, SourceDefinition, SourceDocument, SourceItem, SourceRow,
-    Syntax,
+    checklist_similarity, entry_similarity, group, is_alike, is_empty, join_items, line_break,
+    plain_text, plan, similarity, splice_blocks, text_similarity, with_line_breaks, Container,
+    ContainerKind, Inner, Op, SourceBlock, SourceCell, SourceDefinition, SourceDocument,
+    SourceItem, SourceRow, Syntax,
 };
 use crate::{
     ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, Span, TableCell, TableRow,
@@ -288,12 +288,13 @@ impl Syntax for AsciidocSyntax {
         old: &Paragraph,
         new: &Paragraph,
     ) -> io::Result<Option<String>> {
+        let is_same_kind = old.alert() == new.alert();
         match (&block.inner, old, new) {
             (
                 Inner::Blocks(blocks),
-                Paragraph::Quote { children: old },
-                Paragraph::Quote { children: new },
-            ) => self.splice_quote(source, block, blocks, old, new),
+                Paragraph::Quote { children: old } | Paragraph::Alert { children: old, .. },
+                Paragraph::Quote { children: new } | Paragraph::Alert { children: new, .. },
+            ) if is_same_kind => self.splice_quote(source, block, blocks, old, new),
             (
                 Inner::Items(items),
                 Paragraph::UnorderedList { entries: old },
@@ -484,7 +485,7 @@ fn splice_text(
             _ => None,
         };
         let line = render_line(new.content());
-        if old.paragraph_type() == new.paragraph_type() {
+        if is_alike(old, new) {
             return Some(format!("{attributes}{marker}{line}{end}"));
         }
         // The level can be relative to an offset.
@@ -493,7 +494,7 @@ fn splice_text(
         let marker = marker[..1].repeat(usize::try_from(length).ok()?);
         return Some(format!("{attributes}{marker} {line}"));
     }
-    if old.paragraph_type() != new.paragraph_type() {
+    if !is_alike(old, new) {
         return None;
     }
     let new = text(render_text(new.content()));
@@ -678,7 +679,7 @@ impl AsciidocSyntax {
     /// The syntax for everything between two delimiters.
     fn in_block(&self, delimiter: &str) -> Self {
         let mut quotes = self.context.quotes;
-        if delimiter.starts_with('_') {
+        if delimiter.starts_with(['_', '=']) {
             quotes = quotes.max(delimiter.len() - 3);
         }
         Self {
@@ -705,7 +706,7 @@ impl AsciidocSyntax {
         let Some((opening, closing)) = delimiters(source, &block.range) else {
             return Ok(splice_quoted_text(source, block, blocks, old, new));
         };
-        // The label of an admonition and the source of a quote are elsewhere.
+        // The source of a quote is elsewhere.
         let (start, end) = (first.paragraphs.start, old.len() - last.paragraphs.end);
         if new.len() <= start + end
             || new[..start] != old[..start]
@@ -1374,14 +1375,11 @@ fn splice_quoted_text(
     old: &[Paragraph],
     new: &[Paragraph],
 ) -> Option<String> {
-    static ADMONITION: Lazy<Regex> = Lazy::new(|| {
-        Regex::new(r"(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)(?::\s+$|\b.*\])").unwrap()
-    });
     let [text] = blocks else {
         return None;
     };
     let (
-        [Paragraph::Text { content: old_text }, old_rest @ ..],
+        [Paragraph::Text { .. }, old_rest @ ..],
         [new_text @ Paragraph::Text { content }, new_rest @ ..],
     ) = (old, new)
     else {
@@ -1391,19 +1389,7 @@ fn splice_quoted_text(
         return None;
     }
     let before = &source[block.range.start..text.content.start];
-    let mut content = content.clone();
-    if ADMONITION.is_match(before) {
-        if content.first() != old_text.first() {
-            return None;
-        }
-        content.remove(0);
-        if let Some(first) = content.first_mut() {
-            if first.style == InlineStyle::None {
-                first.text = first.text.trim_start().to_string();
-            }
-        }
-    }
-    let text_source = with_line_breaks(render_attached_text(&content), line_break(source));
+    let text_source = with_line_breaks(render_attached_text(content), line_break(source));
     Some(format!(
         "{before}{text_source}{}",
         &source[text.content.end..block.range.end]

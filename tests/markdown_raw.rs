@@ -111,10 +111,10 @@ fn footnotes() {
 
 #[test]
 fn alerts() {
+    // Those without a title are in `alerts.rs`.
     for source in [
-        "> [!NOTE]\n> Some *text*.\n",
         "> [!tip]- With a title\n> Some *text*.\n",
-        "> [!WARNING]\n>\n> Below\n",
+        "> [!WARNING] Title\n>\n> Below\n",
     ] {
         let document = parse(source);
         assert_eq!(
@@ -122,10 +122,11 @@ fn alerts() {
             source
         );
     }
-    let document = parse("> [!NOTE]\n> Text\n");
+    let document = parse("> [!NOTE] Title\n> Text\n");
+    assert_eq!(document.paragraphs[0].alert(), None);
     assert_eq!(
         text(document.paragraphs[0].children()[0].content()),
-        "[!NOTE] Text"
+        "[!NOTE] Title Text"
     );
     // The quote ends where it did before.
     let source = "- > [!NOTE]  \n  > *a*\n  > b\n\n  c\n\n> [!TIP]\n\nTerm\n  : > [!TIP] *a\n    > b*\n\nEnd\n";

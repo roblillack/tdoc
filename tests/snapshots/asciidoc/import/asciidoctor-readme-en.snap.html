@@ -173,8 +173,8 @@
   </li>
 </ul>
 
-<blockquote>
-  <p><b>Caution</b></p>
+<blockquote class="markdown-alert markdown-alert-caution">
+  <p class="markdown-alert-title">Caution</p>
 
   <p>
     If you’re using a non-English Windows environment, you may bump into an <code>Encoding::UndefinedConversionError</code> when invoking Asciidoctor. To solve this issue, we recommend overriding
@@ -611,9 +611,11 @@ require 'asciidoctor'
 Asciidoctor.convert_file 'README.adoc', to_file: true, safe: :safe
 </pre>
 
-<blockquote>
+<blockquote class="markdown-alert markdown-alert-warning">
+  <p class="markdown-alert-title">Warning</p>
+
   <p>
-    <b>Warning:</b> When using Asciidoctor via the API, the default safe mode is <code>:secure</code>. In secure mode, several core features are disabled, including the <code>include</code> directive. If you want to enable these features, you’ll need to explicitly
+    When using Asciidoctor via the API, the default safe mode is <code>:secure</code>. In secure mode, several core features are disabled, including the <code>include</code> directive. If you want to enable these features, you’ll need to explicitly
     set the safe mode to <code>:server</code> (recommended) or <code>:safe</code>.
   </p>
 </blockquote>

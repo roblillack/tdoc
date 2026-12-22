@@ -8,11 +8,12 @@
 pub mod gockl;
 mod splice;
 
+use crate::ftml::writer::{ALERT_CLASS, ALERT_TITLE_CLASS};
 use crate::ftml::Writer;
 use crate::source::{Inner, SourceBlock, SourceDocument, SourceItem};
 use crate::{
-    ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, ParagraphType, SourceFormat,
-    Span, TableCell, TableRow,
+    AlertKind, ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, ParagraphType,
+    SourceFormat, Span, TableCell, TableRow,
 };
 use gockl::{EmptyElementToken, StartElementToken, Token, Tokenizer, TokenizerError};
 use html_escape::decode_html_entities;
@@ -1104,6 +1105,9 @@ impl<'a> Parser<'a> {
             let mut current = current.borrow_mut();
             current.content_range.end = self.token_range.start;
             current.range.end = self.token_range.end;
+            if current_type == ParagraphType::Quote {
+                read_alert(self.source, &mut current);
+            }
         }
         self.breadcrumbs.pop();
         Ok(())
@@ -1326,6 +1330,8 @@ struct ParagraphBuilder {
     paragraph_type: ParagraphType,
     /// The language of a code block.
     language: Option<String>,
+    /// The kind of the alert, if it is one. Its type is that of a quote.
+    alert: Option<AlertKind>,
     children: Vec<ParagraphNode>,
     content: Vec<Span>,
     entries: Vec<Vec<ParagraphNode>>,
@@ -1345,6 +1351,7 @@ impl ParagraphBuilder {
         Self {
             paragraph_type,
             language: None,
+            alert: None,
             children: Vec::new(),
             content: Vec::new(),
             entries: Vec::new(),
@@ -1501,7 +1508,9 @@ impl ParagraphBuilder {
             Paragraph::new_checklist().with_checklist_items(checklist_items)
         } else {
             match borrowed.paragraph_type {
-                ParagraphType::Quote => block.inner = Inner::Blocks(child_blocks),
+                ParagraphType::Quote | ParagraphType::Alert => {
+                    block.inner = Inner::Blocks(child_blocks)
+                }
                 ParagraphType::OrderedList | ParagraphType::UnorderedList => {
                     block.inner = Inner::Items(items);
                 }
@@ -1530,7 +1539,9 @@ impl ParagraphBuilder {
                 ParagraphType::CodeBlock => Paragraph::new_code_block()
                     .with_language(borrowed.language.as_deref())
                     .with_content(borrowed.content.clone()),
-                ParagraphType::Quote => Paragraph::new_quote().with_children(children),
+                ParagraphType::Quote | ParagraphType::Alert => {
+                    Paragraph::quote_or_alert(borrowed.alert.clone(), children)
+                }
                 ParagraphType::OrderedList => Paragraph::new_ordered_list().with_entries(entries),
                 ParagraphType::UnorderedList => {
                     Paragraph::new_unordered_list().with_entries(entries)
@@ -1876,6 +1887,7 @@ fn paragraph_has_meaningful_content(paragraph: &Paragraph) -> bool {
             content.iter().any(|span| !span.is_content_empty())
         }
         Paragraph::Quote { children } => children.iter().any(paragraph_has_meaningful_content),
+        Paragraph::Alert { .. } => true,
         Paragraph::OrderedList { entries } | Paragraph::UnorderedList { entries } => entries
             .iter()
             .any(|nested| list_entry_has_meaningful_content(nested)),
@@ -2111,6 +2123,44 @@ fn paragraph_type_for(tag: &str) -> Option<ParagraphType> {
         "ol" => Some(ParagraphType::OrderedList),
         _ => None,
     }
+}
+
+/// Finds out whether a quote is an alert as they are written by [`write`]. Its title
+/// is not a part of the text.
+fn read_alert(source: &str, quote: &mut ParagraphBuilder) {
+    let classes = classes(&source[quote.range.clone()]);
+    if !classes.contains(&ALERT_CLASS) {
+        return;
+    }
+    quote.alert = classes
+        .iter()
+        .filter_map(|class| class.strip_prefix(ALERT_CLASS)?.strip_prefix('-'))
+        .find_map(AlertKind::from_name);
+    let title = quote
+        .children
+        .first()
+        .map(|child| child.borrow().range.clone());
+    if let (Some(_), Some(title)) = (&quote.alert, title) {
+        if source[title.clone()].starts_with('<')
+            && self::classes(&source[title.clone()]).contains(&ALERT_TITLE_CLASS)
+        {
+            quote.children.remove(0);
+            quote.content_range.start = title.end;
+        }
+    }
+}
+
+/// The classes in the tag at the start of `source`.
+fn classes(source: &str) -> Vec<&str> {
+    let tag = &source[..source.find('>').unwrap_or(source.len())];
+    let Some((_, value)) = tag.split_once("class=") else {
+        return Vec::new();
+    };
+    let value = match value.chars().next() {
+        Some(quote @ ('"' | '\'')) => value[1..].split(quote).next(),
+        _ => value.split_whitespace().next(),
+    };
+    value.unwrap_or_default().split_whitespace().collect()
 }
 
 /// The language of a `<pre>` element. It is part of the class of the element, or of
@@ -2361,6 +2411,15 @@ blockquote {
 blockquote > :first-child { margin-top: 0; }
 blockquote > :last-child { margin-bottom: 0; }
 
+.markdown-alert { color: inherit; border-left-color: var(--alert); }
+.markdown-alert-title { font-weight: 600; color: var(--alert); }
+.markdown-alert { --alert: #656d76; }
+.markdown-alert-note { --alert: #0969da; }
+.markdown-alert-tip { --alert: #1a7f37; }
+.markdown-alert-important { --alert: #8250df; }
+.markdown-alert-warning { --alert: #9a6700; }
+.markdown-alert-caution { --alert: #d1242f; }
+
 code, tt {
   font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
     "Liberation Mono", monospace;
@@ -2413,6 +2472,13 @@ img { max-width: 100%; }
   a { color: #4493f8; }
   h1, h2 { border-bottom-color: #30363d; }
   blockquote { color: #9198a1; border-left-color: #30363d; }
+  .markdown-alert { color: inherit; border-left-color: var(--alert); }
+  .markdown-alert { --alert: #9198a1; }
+  .markdown-alert-note { --alert: #4493f8; }
+  .markdown-alert-tip { --alert: #3fb950; }
+  .markdown-alert-important { --alert: #ab7df8; }
+  .markdown-alert-warning { --alert: #d29922; }
+  .markdown-alert-caution { --alert: #f85149; }
   code, tt { background-color: rgba(110, 118, 129, 0.4); }
   pre { background-color: #161b22; }
   th, td { border-color: #30363d; }

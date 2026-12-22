@@ -67,7 +67,7 @@ input — it isn't available for stdin or URLs.
 tdoc provides a comprehensive toolkit for working with text documents in Rust:
 
 - **Read and Write**: Parse documents from files, URLs, or streams, and write them back with proper formatting
-- **Terminal Rendering**: Render documents to terminal screens with full support for ASCII/ANSI formatting, including **bold**, _italic_, <u>underline</u>, <del>strikethrough</del>, <mark>highlight</mark>, `code`, [clickable links](https://github.com/roblillack/tdoc), tables, checklists, and all supported paragraph types
+- **Terminal Rendering**: Render documents to terminal screens with full support for ASCII/ANSI formatting, including **bold**, _italic_, <u>underline</u>, <del>strikethrough</del>, <mark>highlight</mark>, `code`, [clickable links](https://github.com/roblillack/tdoc), tables, checklists, alerts, and all supported paragraph types
 - **Format Conversion**: Convert between formats with a shared document model:
   - **Markdown**: Import and export Markdown documents with full round-trip support
   - **AsciiDoc**: Import and export AsciiDoc documents (see [below](#asciidoc) for what is lost)
@@ -98,8 +98,8 @@ For the full FTML specification, see the [original repository](https://github.co
 ### AsciiDoc
 
 AsciiDoc knows far more than tdoc's document model does. What has no equivalent is
-mapped to whatever comes closest: admonitions, sidebars, and examples become quotes,
-and block titles become bold paragraphs.
+mapped to whatever comes closest: sidebars and examples become quotes, and block titles
+become bold paragraphs. Admonitions become [alerts](#alerts).
 Inline markup such as images, footnotes, and index terms is kept as it is when writing
 AsciiDoc again. The attributes in the header of a document become its metadata, just like
 the YAML front matter in Markdown.
@@ -129,6 +129,7 @@ Whatever format you read, tdoc parses it into the same document tree, a hierarch
 - **Lists** - ordered (`<ol>`) or unordered (`<ul>`)
 - **Checklists** (`<ul>` whose items begin with checkboxes, or Markdown `- [ ]` task lists)
 - **Blockquotes** (`<blockquote>`)
+- **Alerts** (Markdown `> [!NOTE]`, AsciiDoc `NOTE:`)
 - **Tables** (`<table>`), with the alignment of the columns in Markdown
 - **Horizontal rules** (HTML `<hr>`, Markdown `---`)
 - **Definition lists** (HTML `<dl>`, Markdown `Term`/`: definition`)
@@ -147,6 +148,28 @@ run of Unicode line characters around a spaced bullet (`───── • ─�
 blank line of breathing room above and below. Gemtext likewise has no
 thematic-break construct, so on Gemini export a rule degrades to a plain-text
 `---` divider.
+
+### Alerts
+
+An alert contains other paragraphs, like a block quote, and has a kind: `Note`,
+`Tip`, `Important`, `Warning`, `Caution`, or any other name. It is parsed from `> [!NOTE]` in Markdown and from
+admonitions in AsciiDoc, and written back the same way. In HTML, alerts are
+`<blockquote>` elements with the class names that GitHub uses, such as
+`markdown-alert-note`. FTML and Gemtext show the kind as a title above the text, as
+does AsciiDoc for kinds that it doesn't have.
+
+In the terminal, alerts have the title, too, and a bar on the left whose color depends on
+the kind. Use `FormattingStyle::alert_prefixes` to change it. Without colors
+(`--no-ansi`, or when writing a text file), there is a `|` on each side:
+
+```text
+| Note                               |
+|                                    |
+| Alerts look like this in ASCII.    |
+```
+
+The titles can be changed like in AsciiDoc, by setting `note-caption` and the like in the
+metadata.
 
 ### Definition Lists
 

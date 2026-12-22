@@ -4,8 +4,8 @@ use crate::inline::merge_adjacent_spans;
 use crate::metadata;
 use crate::source::{self, Inner, SourceBlock, SourceDocument, SourceItem};
 use crate::{
-    Alignment, ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, ParagraphType,
-    SourceFormat, Span, TableCell, TableRow,
+    AlertKind, Alignment, ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph,
+    ParagraphType, SourceFormat, Span, TableCell, TableRow,
 };
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::borrow::Cow;
@@ -209,6 +209,9 @@ impl<'a> SourceTracker<'a> {
             _ => {}
         }
         builder.handle_event(event, self.content, range.clone());
+        if let (Some(start), 1) = (builder.alert_text.take(), self.opaque) {
+            self.frame().block_start = Some(start);
+        }
         if self.opaque == 0 {
             if self.frames.len() == 1 {
                 // Raw HTML opens a paragraph that nothing else closes.
@@ -438,6 +441,9 @@ struct MarkdownBuilder {
     html_block: Option<String>,
     /// Everything up to this offset has been dealt with already.
     skip_until: usize,
+    /// Where the text starts that is in the same paragraph as the first line of an
+    /// alert, if that's what the last event was about.
+    alert_text: Option<usize>,
 }
 
 impl MarkdownBuilder {
@@ -451,6 +457,7 @@ impl MarkdownBuilder {
             footnote_blocks: 0,
             html_block: None,
             skip_until: 0,
+            alert_text: None,
         }
     }
 
@@ -477,8 +484,8 @@ impl MarkdownBuilder {
                             Self::add_item_to_list(runs, paragraphs, checklist_state);
                         }
                     }
-                    Some(BlockContext::Quote { children }) => {
-                        let paragraph = Paragraph::new_quote().with_children(children);
+                    Some(BlockContext::Quote { alert, children }) => {
+                        let paragraph = Paragraph::quote_or_alert(alert, children);
                         self.add_paragraph_to_parent(paragraph);
                     }
                     Some(BlockContext::Table {
@@ -651,12 +658,12 @@ impl MarkdownBuilder {
             .join(" ")
     }
 
-    /// Reads the first line of an alert (`> [!NOTE]`), which has to stay on a line
-    /// of its own.
+    /// Reads the first line of an alert (`> [!NOTE]`). Some programs have more to it,
+    /// such as a title, which has to stay on a line of its own.
     fn read_alert_marker(&mut self, content: &str, range: Range<usize>) {
         let is_first_in_quote = matches!(
             self.stack.as_slice(),
-            [.., BlockContext::Quote { children }, BlockContext::Paragraph(_)]
+            [.., BlockContext::Quote { children, .. }, BlockContext::Paragraph(_)]
                 if children.is_empty()
         );
         let source = &content[range.clone()];
@@ -670,6 +677,23 @@ impl MarkdownBuilder {
         }
         let line = line.trim_end();
         let has_text = source.trim_end().len() > line.len();
+        let name = line
+            .strip_prefix("[!")
+            .and_then(|name| name.strip_suffix(']'));
+        if let Some(kind) = name.and_then(AlertKind::from_name) {
+            let parent = self.stack.len() - 2;
+            if let BlockContext::Quote { alert, .. } = &mut self.stack[parent] {
+                *alert = Some(kind);
+            }
+            self.skip_until = range.end;
+            if has_text {
+                let text = &source[line.len()..];
+                let text = text.trim_start_matches(|ch: char| ch.is_whitespace() || ch == '>');
+                self.skip_until = range.start + source.len() - text.len();
+                self.alert_text = Some(self.skip_until);
+            }
+            return;
+        }
         let (display, raw) = if has_text {
             (format!("{line} "), format!("{line}\n"))
         } else {
@@ -727,6 +751,7 @@ impl MarkdownBuilder {
             Tag::BlockQuote(_) => {
                 self.close_open_paragraphs();
                 self.stack.push(BlockContext::Quote {
+                    alert: None,
                     children: Vec::new(),
                 });
             }
@@ -842,8 +867,8 @@ impl MarkdownBuilder {
             }
             TagEnd::BlockQuote(_) => {
                 self.close_open_paragraphs();
-                if let Some(BlockContext::Quote { children }) = self.stack.pop() {
-                    let paragraph = Paragraph::new_quote().with_children(children);
+                if let Some(BlockContext::Quote { alert, children }) = self.stack.pop() {
+                    let paragraph = Paragraph::quote_or_alert(alert, children);
                     self.add_paragraph_to_parent(paragraph);
                 }
             }
@@ -1215,6 +1240,15 @@ impl MarkdownBuilder {
 
     fn finish_paragraph(&mut self) {
         if let Some(BlockContext::Paragraph(context)) = self.stack.pop() {
+            let is_alert_marker = context.spans.is_empty()
+                && context.inline_stack.is_empty()
+                && matches!(
+                    self.stack.last(),
+                    Some(BlockContext::Quote { alert: Some(_), children }) if children.is_empty()
+                );
+            if is_alert_marker {
+                return;
+            }
             let paragraph = context.finish();
             self.add_paragraph_to_parent(paragraph);
         }
@@ -1231,7 +1265,7 @@ impl MarkdownBuilder {
         match self.stack.get(level) {
             Some(BlockContext::Document { paragraphs })
             | Some(BlockContext::ListItem { paragraphs, .. }) => paragraphs.len(),
-            Some(BlockContext::Quote { children }) => children.len(),
+            Some(BlockContext::Quote { children, .. }) => children.len(),
             _ => 0,
         }
     }
@@ -1246,7 +1280,7 @@ impl MarkdownBuilder {
         if let Some(parent) = self.stack.last_mut() {
             match parent {
                 BlockContext::Document { paragraphs } => paragraphs.push(paragraph),
-                BlockContext::Quote { children } => children.push(paragraph),
+                BlockContext::Quote { children, .. } => children.push(paragraph),
                 BlockContext::ListItem {
                     paragraphs: items, ..
                 } => items.push(paragraph),
@@ -1384,6 +1418,7 @@ enum BlockContext {
         paragraphs: Vec<Paragraph>,
     },
     Quote {
+        alert: Option<AlertKind>,
         children: Vec<Paragraph>,
     },
     List {
@@ -1857,11 +1892,27 @@ fn write_paragraph<W: Write>(
         Paragraph::Header6 { content } => {
             write_heading(writer, prefix, "######", content)?;
         }
-        Paragraph::Quote { children } => {
+        Paragraph::Quote { .. } | Paragraph::Alert { .. } => {
+            let (alert, children) = (paragraph.alert(), paragraph.children());
             let quote_prefix = format!("{}> ", prefix);
             let quote_continuation = format!("{}> ", continuation_prefix);
 
-            for (idx, child) in children.iter().enumerate() {
+            if let Some(alert) = alert {
+                writeln!(writer, "{quote_prefix}{}", alert_marker(alert))?;
+                if children.iter().all(source::is_empty) {
+                    return Ok(());
+                }
+                // Some blocks have to be apart from the line above.
+                let mut first = Vec::new();
+                write_paragraph(&mut first, &children[0], "", "")?;
+                if !can_follow_alert_marker(&children[0], &String::from_utf8_lossy(&first)) {
+                    writeln!(writer, "{}", quote_continuation.trim_end())?;
+                }
+                let prefix = &quote_continuation;
+                write_paragraph(writer, &children[0], prefix, prefix)?;
+            }
+            let written = usize::from(alert.is_some());
+            for (idx, child) in children.iter().enumerate().skip(written) {
                 if idx > 0 {
                     write!(writer, "{}", quote_continuation)?;
                     writeln!(writer)?;
@@ -1870,7 +1921,13 @@ fn write_paragraph<W: Write>(
                         write_block_separator(writer, &quote_continuation)?;
                     }
                 }
-                write_paragraph(writer, child, &quote_prefix, &quote_continuation)?;
+                // The marker of a list item is only in front of the first one.
+                let prefix = if idx == 0 {
+                    &quote_prefix
+                } else {
+                    &quote_continuation
+                };
+                write_paragraph(writer, child, prefix, &quote_continuation)?;
             }
         }
         Paragraph::UnorderedList { entries } => {
@@ -1908,6 +1965,35 @@ fn write_paragraph<W: Write>(
         }
     }
     Ok(())
+}
+
+fn alert_marker(alert: &AlertKind) -> String {
+    format!("[!{}]", alert.name())
+}
+
+/// Whether a block with the given source can be directly below the first line of an
+/// alert. That line is a paragraph to Markdown, which has to end there, unless the
+/// block is the rest of it.
+fn can_follow_alert_marker(paragraph: &Paragraph, source: &str) -> bool {
+    let line = source.lines().next().unwrap_or_default().trim_end();
+    match paragraph {
+        Paragraph::Text { .. } => {
+            !line.is_empty()
+                && !line.starts_with(['=', '-', '|', ':', '<', ' ', '\t'])
+                && !line.starts_with("[^")
+        }
+        Paragraph::CodeBlock { .. } => line.starts_with("```") || line.starts_with("~~~"),
+        Paragraph::Quote { .. } | Paragraph::Alert { .. } => line.starts_with('>'),
+        Paragraph::OrderedList { .. } => line.starts_with("1. ") || line.starts_with("1) "),
+        Paragraph::UnorderedList { .. } | Paragraph::Checklist { .. } => ["- ", "* ", "+ "]
+            .iter()
+            .any(|marker| line.starts_with(marker)),
+        Paragraph::Table { .. } | Paragraph::HorizontalRule | Paragraph::DefinitionList { .. } => {
+            false
+        }
+        // The other way to write a heading is to underline it.
+        _ => line.starts_with('#'),
+    }
 }
 
 /// Serializes a definition list using the PHP Markdown Extra / kramdown syntax

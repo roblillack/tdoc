@@ -2,11 +2,13 @@
 //!
 //! For HTML output that preserves table structure, see [`crate::html::write`].
 
+use crate::metadata::Metadata;
 use crate::{
-    ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, ParagraphType, SourceFormat,
-    Span, TableCell, TableRow,
+    AlertKind, ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, ParagraphType,
+    SourceFormat, Span, TableCell, TableRow,
 };
 use regex::Regex;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::{self, Write};
 
@@ -124,7 +126,7 @@ impl Writer {
             } else {
                 writeln!(writer)?;
             }
-            self.write_paragraph(writer, paragraph, 0)?;
+            self.write_paragraph(writer, document.metadata.as_ref(), paragraph, 0)?;
         }
         Ok(())
     }
@@ -141,6 +143,7 @@ impl Writer {
     fn write_paragraph<W: Write>(
         &self,
         writer: &mut W,
+        metadata: Option<&Metadata>,
         paragraph: &Paragraph,
         level: usize,
     ) -> io::Result<()> {
@@ -158,6 +161,7 @@ impl Writer {
         if paragraph_type == ParagraphType::DefinitionList {
             return self.write_definition_list_paragraph(
                 writer,
+                metadata,
                 paragraph.definition_items(),
                 level,
             );
@@ -183,7 +187,17 @@ impl Writer {
             }
         } else {
             self.write_indent(writer, level)?;
-            writeln!(writer, "<{}>", tag)?;
+            let alert = paragraph.alert().filter(|_| self.emit_tables);
+            match alert {
+                Some(alert) => {
+                    let class = alert_class(alert);
+                    writeln!(writer, "<{tag} class=\"{ALERT_CLASS} {class}\">")?;
+                    self.write_indent(writer, level + 1)?;
+                    let title = self.encode_pre_text(&alert.title_in(metadata));
+                    writeln!(writer, "<p class=\"{ALERT_TITLE_CLASS}\">{title}</p>")?;
+                }
+                None => writeln!(writer, "<{}>", tag)?,
+            }
 
             if paragraph_type == ParagraphType::Checklist {
                 for item in paragraph.checklist_items() {
@@ -203,15 +217,20 @@ impl Writer {
                     writeln!(writer, "<li>")?;
 
                     for child in entry {
-                        self.write_paragraph(writer, child, level + 2)?;
+                        self.write_paragraph(writer, metadata, child, level + 2)?;
                     }
 
                     self.write_indent(writer, level + 1)?;
                     writeln!(writer, "</li>")?;
                 }
             } else {
-                let mut first = true;
-                for child in paragraph.children() {
+                let children = match alert {
+                    Some(_) => Cow::Borrowed(paragraph.children()),
+                    // There are no alerts in FTML.
+                    None => paragraph.children_with_alert_title(metadata),
+                };
+                let mut first = alert.is_none();
+                for child in children.iter() {
                     if self.should_skip(child) {
                         continue;
                     }
@@ -220,7 +239,7 @@ impl Writer {
                     } else {
                         writeln!(writer)?;
                     }
-                    self.write_paragraph(writer, child, level + 1)?;
+                    self.write_paragraph(writer, metadata, child, level + 1)?;
                 }
             }
 
@@ -390,19 +409,21 @@ impl Writer {
     fn write_definition_list_paragraph<W: Write>(
         &self,
         writer: &mut W,
+        metadata: Option<&Metadata>,
         items: &[DefinitionItem],
         level: usize,
     ) -> io::Result<()> {
         if self.emit_tables {
-            self.write_html_definition_list(writer, items, level)
+            self.write_html_definition_list(writer, metadata, items, level)
         } else {
-            self.write_flattened_definition_list(writer, items, level)
+            self.write_flattened_definition_list(writer, metadata, items, level)
         }
     }
 
     fn write_html_definition_list<W: Write>(
         &self,
         writer: &mut W,
+        metadata: Option<&Metadata>,
         items: &[DefinitionItem],
         level: usize,
     ) -> io::Result<()> {
@@ -415,7 +436,7 @@ impl Writer {
             }
             // The item carries one definition, so it emits one `<dd>` however
             // many blocks that definition holds.
-            self.write_definition_description(writer, &item.definition, level + 1)?;
+            self.write_definition_description(writer, metadata, &item.definition, level + 1)?;
         }
 
         self.write_indent(writer, level)?;
@@ -425,6 +446,7 @@ impl Writer {
     fn write_definition_description<W: Write>(
         &self,
         writer: &mut W,
+        metadata: Option<&Metadata>,
         paragraphs: &[Paragraph],
         level: usize,
     ) -> io::Result<()> {
@@ -454,7 +476,7 @@ impl Writer {
                     } else {
                         writeln!(writer)?;
                     }
-                    self.write_paragraph(writer, child, level + 1)?;
+                    self.write_paragraph(writer, metadata, child, level + 1)?;
                 }
                 self.write_indent(writer, level)?;
                 writeln!(writer, "</dd>")
@@ -469,6 +491,7 @@ impl Writer {
     fn write_flattened_definition_list<W: Write>(
         &self,
         writer: &mut W,
+        metadata: Option<&Metadata>,
         items: &[DefinitionItem],
         level: usize,
     ) -> io::Result<()> {
@@ -495,7 +518,7 @@ impl Writer {
                     continue;
                 }
                 separate(writer)?;
-                self.write_paragraph(writer, paragraph, level)?;
+                self.write_paragraph(writer, metadata, paragraph, level)?;
             }
         }
         Ok(())
@@ -921,6 +944,17 @@ fn is_empty_leaf(paragraph: &Paragraph) -> bool {
 pub fn write<W: Write>(writer: &mut W, document: &Document) -> io::Result<()> {
     let w = Writer::new();
     w.write(writer, document)
+}
+
+/// The classes of an alert in HTML, which are those that GitHub uses.
+pub(crate) const ALERT_CLASS: &str = "markdown-alert";
+pub(crate) const ALERT_TITLE_CLASS: &str = "markdown-alert-title";
+
+/// The class that tells what kind of alert something is.
+pub(crate) fn alert_class(alert: &AlertKind) -> String {
+    let name = alert.name().to_ascii_lowercase();
+    let name = name.replace(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-', "");
+    format!("{ALERT_CLASS}-{name}")
 }
 
 /// The class that tells the language of a code block in HTML. The language itself
