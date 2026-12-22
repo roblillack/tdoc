@@ -474,52 +474,18 @@ impl<W: Write> Formatter<W> {
                 self.write_alert(paragraph, prefix, continuation_prefix)?;
             }
             ParagraphType::Quote => {
+                // Only the first line may contain the marker of a list item.
+                let first_prefix = format!("{}{}", prefix, self.style.quote_prefix);
                 let quote_continuation =
                     format!("{}{}", continuation_prefix, self.style.quote_prefix);
 
-                let shared_prefix_len = prefix
-                    .chars()
-                    .zip(continuation_prefix.chars())
-                    .take_while(|(a, b)| a == b)
-                    .count();
-                let children = paragraph.children();
-                let list_context = prefix != continuation_prefix
-                    && shared_prefix_len > 0
-                    && !children.is_empty()
-                    && children.len() > 1
-                    && matches!(
-                        children.first().map(|p| p.paragraph_type()),
-                        Some(ParagraphType::Text)
-                    );
-
-                if list_context {
-                    let quote_prefix =
-                        format!("{}{}", continuation_prefix, self.style.quote_prefix);
-
-                    // Maintain owned storage for custom prefixes so borrowed slices stay valid.
-                    let owned_prefixes = [quote_prefix, quote_continuation.clone()];
-
-                    let default_first_prefix = owned_prefixes[0].as_str();
-                    let continuation = owned_prefixes[1].as_str();
-                    let first_line_prefixes = [prefix];
-
-                    self.write_paragraphs_with_prefixes(
-                        children,
-                        &first_line_prefixes,
-                        default_first_prefix,
-                        continuation,
-                        continuation_prefix,
-                    )?;
-                } else {
-                    let quote_prefix = format!("{}{}", prefix, self.style.quote_prefix);
-
-                    self.write_paragraphs(
-                        children,
-                        &quote_prefix,
-                        &quote_continuation,
-                        &quote_prefix,
-                    )?;
-                }
+                self.write_paragraphs_with_prefixes(
+                    paragraph.children(),
+                    &[first_prefix.as_str()],
+                    &quote_continuation,
+                    &quote_continuation,
+                    &quote_continuation,
+                )?;
             }
             ParagraphType::UnorderedList => {
                 for (idx, entry) in paragraph.entries().iter().enumerate() {
@@ -528,8 +494,10 @@ impl<W: Write> Formatter<W> {
                     }
 
                     let base_prefix = continuation_prefix;
+                    // The first line may contain the marker of an outer list item.
+                    let first_prefix = if idx == 0 { prefix } else { base_prefix };
                     let bullet_prefix =
-                        format!("{}{}", base_prefix, self.style.unordered_list_item_prefix);
+                        format!("{}{}", first_prefix, self.style.unordered_list_item_prefix);
                     let bullet_continuation = {
                         let desired_width = bullet_prefix.chars().count();
                         let current_width = base_prefix.chars().count();
@@ -584,7 +552,7 @@ impl<W: Write> Formatter<W> {
             }
             ParagraphType::Checklist => self.write_checklist_items(
                 paragraph.checklist_items(),
-                continuation_prefix,
+                prefix,
                 continuation_prefix,
             )?,
             ParagraphType::Table => {
@@ -1099,7 +1067,12 @@ impl<W: Write> Formatter<W> {
         prefix: &str,
         continuation_prefix: &str,
     ) -> std::io::Result<()> {
-        for item in items {
+        for (idx, item) in items.iter().enumerate() {
+            let prefix = if idx == 0 {
+                prefix
+            } else {
+                continuation_prefix
+            };
             self.write_checklist_item(item, prefix, continuation_prefix)?;
         }
         Ok(())
@@ -3196,7 +3169,7 @@ mod tests {
         let mut output = Vec::new();
         let mut formatter = Formatter::new_ascii(&mut output);
 
-        // Ensure a list item that only contains another list does not reintroduce bullets for nested paragraphs
+        // Ensure a list item that only contains another list shows both bullets, but only on the first line
         let doc = doc(vec![ul_(vec![li_(vec![ul_(vec![li_(vec![
             p__("Inner item primary text."),
             p__("Inner item follow-up paragraph."),
@@ -3205,9 +3178,8 @@ mod tests {
         formatter.write_document(&doc).unwrap();
         let result = String::from_utf8(output).unwrap();
 
-        assert!(result.contains("    • Inner item primary text."));
+        assert!(result.contains(" •  • Inner item primary text."));
         assert!(result.contains("      Inner item follow-up paragraph."));
-        assert!(!result.contains(" •  • "));
         assert!(!result.contains("• Inner item follow-up paragraph."));
     }
 
@@ -3370,12 +3342,75 @@ mod tests {
         let lines: Vec<&str> = result.lines().collect();
         let para1_index = lines
             .iter()
-            .position(|line| *line == "|  • Para 1")
+            .position(|line| *line == "|  • | Para 1")
             .expect("Para 1 line missing");
 
-        assert_eq!(lines.get(para1_index + 1), Some(&"|    "));
+        assert_eq!(lines.get(para1_index + 1), Some(&"|    | "));
         assert_eq!(lines.get(para1_index + 2), Some(&"|    | Para 2"));
-        assert!(!result.contains("|  • | Para 1"));
+    }
+
+    #[test]
+    fn test_quotes_at_start_of_list_items() {
+        let mut output = Vec::new();
+        let mut formatter = Formatter::new_ascii(&mut output);
+
+        let doc = doc(vec![ul_(vec![
+            li_(vec![quote_(vec![p__("first"), p__("second")])]),
+            li_(vec![quote_(vec![p__("only one")])]),
+        ])]);
+
+        formatter.write_document(&doc).unwrap();
+        let result = String::from_utf8(output).unwrap();
+
+        assert_eq!(
+            result.trim_end(),
+            " • | first\n   | \n   | second\n\n • | only one"
+        );
+    }
+
+    #[test]
+    fn test_lists_at_start_of_list_items() {
+        let bullets = || ul_(vec![li_(vec![p__("a")]), li_(vec![p__("b")])]);
+        let checklist = || {
+            Paragraph::new_checklist().with_checklist_items(vec![
+                ChecklistItem::new(true).with_content(vec![span("a")]),
+                ChecklistItem::new(false).with_content(vec![span("b")]),
+            ])
+        };
+
+        for (paragraph, expected) in [
+            (bullets(), " •  • a\n   \n    • b"),
+            (quote_(vec![bullets()]), " • |  • a\n   | \n   |  • b"),
+            (checklist(), " • [✓] a\n   [ ] b"),
+            (quote_(vec![checklist()]), " • | [✓] a\n   | [ ] b"),
+        ] {
+            let mut output = Vec::new();
+            Formatter::new_ascii(&mut output)
+                .write_document(&doc(vec![ul_(vec![li_(vec![paragraph])])]))
+                .unwrap();
+            assert_eq!(String::from_utf8(output).unwrap().trim_end(), expected);
+        }
+    }
+
+    #[test]
+    fn test_numbered_items_starting_with_lists_show_number() {
+        let bullets = ul_(vec![li_(vec![p__("a")]), li_(vec![p__("b")])]);
+        let checklist = Paragraph::new_checklist().with_checklist_items(vec![
+            ChecklistItem::new(true).with_content(vec![span("c")]),
+            ChecklistItem::new(false).with_content(vec![span("d")]),
+        ]);
+
+        let mut output = Vec::new();
+        Formatter::new_ascii(&mut output)
+            .write_document(&doc(vec![ol_(vec![
+                li_(vec![bullets]),
+                li_(vec![checklist]),
+            ])]))
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap().trim_end(),
+            " 1.  • a\n    \n     • b\n\n 2. [✓] c\n    [ ] d"
+        );
     }
 
     #[test]
