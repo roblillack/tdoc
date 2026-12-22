@@ -3,8 +3,8 @@
 use crate::metadata;
 use crate::source::{self, Inner, SourceBlock, SourceDocument, SourceItem};
 use crate::{
-    ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, ParagraphType, Span,
-    TableCell, TableRow,
+    ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, ParagraphType, SourceFormat,
+    Span, TableCell, TableRow,
 };
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::borrow::Cow;
@@ -84,6 +84,7 @@ fn parser_options() -> Options {
         | Options::ENABLE_WIKILINKS
         | Options::ENABLE_TABLES
         | Options::ENABLE_DEFINITION_LIST
+        | Options::ENABLE_FOOTNOTES
 }
 
 /// Drives the [`MarkdownBuilder`] over `content`, reconstructing empty
@@ -174,13 +175,13 @@ impl<'a> SourceTracker<'a> {
                     let indentation = leading_whitespace(&self.content[range.clone()]);
                     let start = range.start + indentation;
                     self.cover(&event, start..range.end);
-                    builder.handle_event(event);
+                    builder.handle_event(event, self.content, range.clone());
                     self.frames.push(Frame::new(builder.stack.len() - 1, start));
                     return;
                 }
                 Event::Start(Tag::BlockQuote(_) | Tag::List(_)) => {
                     self.start_block(builder, &event, range.start);
-                    builder.handle_event(event);
+                    builder.handle_event(event, self.content, range.clone());
                     let start = range.start;
                     self.frames.push(Frame::new(builder.stack.len() - 1, start));
                     return;
@@ -198,7 +199,7 @@ impl<'a> SourceTracker<'a> {
         if let (Event::TaskListMarker(_), 0 | 1) = (&event, self.opaque) {
             let frame = self.frame();
             if frame.blocks.is_empty() {
-                frame.checkbox = Some(range);
+                frame.checkbox = Some(range.clone());
             }
         }
         match &event {
@@ -206,7 +207,7 @@ impl<'a> SourceTracker<'a> {
             Event::End(_) => self.opaque -= 1,
             _ => {}
         }
-        builder.handle_event(event);
+        builder.handle_event(event, self.content, range.clone());
         if self.opaque == 0 {
             if self.frames.len() == 1 {
                 // Raw HTML opens a paragraph that nothing else closes.
@@ -314,10 +315,10 @@ impl<'a> SourceTracker<'a> {
         if !matches!(event, Event::End(TagEnd::List(_))) {
             self.end_block(builder, Inner::Opaque);
         }
-        self.cover(&event, range);
+        self.cover(&event, range.clone());
         let is_item = matches!(event, Event::End(TagEnd::Item));
         let is_list = matches!(event, Event::End(TagEnd::List(_)));
-        builder.handle_event(event);
+        builder.handle_event(event, self.content, range.clone());
 
         let end = self.content_end;
         let Some(mut frame) = self.frames.pop() else {
@@ -355,18 +356,24 @@ impl<'a> SourceTracker<'a> {
                 | TagEnd::DefinitionListTitle
                 | TagEnd::DefinitionListDefinition,
             ) => 0,
-            // The range of a collapsed reference link lacks the brackets at its end.
-            Event::End(TagEnd::Link | TagEnd::Image)
-                if self.content[range.end..].starts_with("[]") && source.ends_with(']') =>
-            {
-                source.len() + 2
-            }
+            Event::End(TagEnd::Link | TagEnd::Image) => link_source(self.content, &range).len(),
             // Other end events count as well: a block may hold nothing that
             // emits a content event, such as an image without alt text. Ranges
             // can reach into the blank lines that follow, which are not content.
             _ => source.trim_end().len(),
         };
         self.content_end = self.content_end.max(range.start + covered);
+    }
+}
+
+/// The source of a link or an image. The range of a collapsed reference lacks the
+/// empty brackets at its end.
+fn link_source<'a>(content: &'a str, range: &Range<usize>) -> &'a str {
+    let source = &content[range.clone()];
+    if source.ends_with(']') && content[range.end..].starts_with("[]") {
+        &content[range.start..range.end + 2]
+    } else {
+        source
     }
 }
 
@@ -422,6 +429,12 @@ struct MarkdownBuilder {
     /// Whether a footnote definition is open. It is a single paragraph that takes
     /// in all blocks of the footnote.
     in_footnote: bool,
+    /// Number of blocks in the footnote that is open.
+    footnote_blocks: usize,
+    /// The source of the raw HTML block that is open.
+    html_block: Option<String>,
+    /// Everything up to this offset has been dealt with already.
+    skip_until: usize,
 }
 
 impl MarkdownBuilder {
@@ -432,6 +445,9 @@ impl MarkdownBuilder {
             }],
             in_html_comment: false,
             in_footnote: false,
+            footnote_blocks: 0,
+            html_block: None,
+            skip_until: 0,
         }
     }
 
@@ -526,17 +542,74 @@ impl MarkdownBuilder {
         }
     }
 
-    fn handle_event(&mut self, event: Event<'_>) {
+    /// Handles an event that stands for the given range of `content`.
+    fn handle_event(&mut self, event: Event<'_>, content: &str, range: Range<usize>) {
+        // The end of a block has the range of all of it, so only what is inside of
+        // a paragraph can be skipped.
+        let ends_block = matches!(&event, Event::End(tag) if !matches!(
+            tag,
+            TagEnd::Emphasis
+                | TagEnd::Strong
+                | TagEnd::Strikethrough
+                | TagEnd::Superscript
+                | TagEnd::Subscript
+                | TagEnd::Link
+                | TagEnd::Image
+        ));
+        if range.start < self.skip_until && !ends_block {
+            return;
+        }
         match event {
-            Event::Start(tag) => self.handle_start_tag(tag),
+            Event::Start(tag) => {
+                let is_paragraph = matches!(tag, Tag::Paragraph);
+                self.handle_start_tag(tag);
+                if is_paragraph {
+                    self.read_alert_marker(content, range);
+                }
+            }
+            Event::End(TagEnd::Image) => {
+                let source = self.inline_source(link_source(content, &range));
+                if let Some(image) = self
+                    .inline_context()
+                    .and_then(|context| context.inline_stack.last_mut())
+                {
+                    image.raw = Span::new_text("")
+                        .with_raw(SourceFormat::Markdown, source)
+                        .raw;
+                }
+                self.handle_end_tag(TagEnd::Image);
+            }
+            Event::End(TagEnd::FootnoteDefinition) => {
+                // A footnote of several blocks can't be put back together from
+                // a single paragraph.
+                if self.footnote_blocks > 1 && self.stack.len() == 2 {
+                    let source = content[range].trim_end().replace('\r', "");
+                    if let Some(context) = self.inline_context() {
+                        let display = std::mem::take(&mut context.spans);
+                        context.spans.push(
+                            Span::new_text("")
+                                .with_children(display)
+                                .with_raw(SourceFormat::Markdown, source),
+                        );
+                    }
+                }
+                self.handle_end_tag(TagEnd::FootnoteDefinition);
+            }
             Event::End(tag_end) => self.handle_end_tag(tag_end),
             Event::Text(text) => self.handle_text(text.as_ref()),
-            Event::Html(html) => self.handle_html(html.as_ref()),
-            Event::InlineHtml(html) => self.handle_html(html.as_ref()),
+            Event::Html(html) => {
+                if let Some(source) = &mut self.html_block {
+                    source.push_str(&html.replace('\r', ""));
+                }
+                self.handle_html(html.as_ref(), None);
+            }
+            Event::InlineHtml(html) => {
+                let source = self.inline_source(&html);
+                self.handle_html(html.as_ref(), Some(source));
+            }
             Event::Code(text) => self.push_code(text.as_ref()),
             Event::FootnoteReference(reference) => {
-                let marker = format!("[^{}]", reference);
-                self.push_text(&marker);
+                self.push_raw(&format!("[^{}]", reference));
             }
             Event::InlineMath(math) | Event::DisplayMath(math) => {
                 self.push_text(math.as_ref());
@@ -548,7 +621,79 @@ impl MarkdownBuilder {
         }
     }
 
+    /// Adds a span that looks like its own source.
+    fn push_raw(&mut self, source: &str) {
+        let span = Span::new_text(source).with_raw(SourceFormat::Markdown, source);
+        self.ensure_paragraph().push_span(span);
+    }
+
+    /// The source of an inline element on a single line, without what belongs to
+    /// the containers it is in.
+    fn inline_source(&self, source: &str) -> String {
+        let in_quote = self
+            .stack
+            .iter()
+            .any(|context| matches!(context, BlockContext::Quote { .. }));
+        source
+            .lines()
+            .enumerate()
+            .map(|(index, line)| match index {
+                0 => line,
+                _ => line
+                    .trim_start_matches(|ch: char| ch.is_whitespace() || (in_quote && ch == '>')),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Reads the first line of an alert (`> [!NOTE]`), which has to stay on a line
+    /// of its own.
+    fn read_alert_marker(&mut self, content: &str, range: Range<usize>) {
+        let is_first_in_quote = matches!(
+            self.stack.as_slice(),
+            [.., BlockContext::Quote { children }, BlockContext::Paragraph(_)]
+                if children.is_empty()
+        );
+        let source = &content[range.clone()];
+        let line = source.lines().next().unwrap_or_default();
+        let is_marker = line.strip_prefix("[!").is_some_and(|rest| {
+            let name = rest.trim_start_matches(|ch: char| ch.is_ascii_alphanumeric() || ch == '-');
+            name.len() < rest.len() && name.starts_with(']')
+        });
+        if !is_first_in_quote || !is_marker {
+            return;
+        }
+        let line = line.trim_end();
+        let has_text = source.trim_end().len() > line.len();
+        let (display, raw) = if has_text {
+            (format!("{line} "), format!("{line}\n"))
+        } else {
+            (line.to_string(), line.to_string())
+        };
+        self.ensure_paragraph()
+            .push_span(Span::new_text(display).with_raw(SourceFormat::Markdown, raw));
+        self.skip_until = range.start + source.find('\n').unwrap_or(source.len());
+        if has_text {
+            // Including the line break.
+            self.skip_until += 1;
+        }
+    }
+
     fn handle_start_tag(&mut self, tag: Tag<'_>) {
+        if self.in_footnote
+            && matches!(
+                tag,
+                Tag::Paragraph
+                    | Tag::Heading { .. }
+                    | Tag::CodeBlock(_)
+                    | Tag::HtmlBlock
+                    | Tag::List(_)
+                    | Tag::BlockQuote(_)
+                    | Tag::Table(_)
+            )
+        {
+            self.footnote_blocks += 1;
+        }
         if !self.in_footnote
             && matches!(
                 tag,
@@ -620,8 +765,9 @@ impl MarkdownBuilder {
             Tag::FootnoteDefinition(name) => {
                 self.close_open_paragraphs();
                 self.in_footnote = true;
-                let paragraph = self.start_paragraph(ParagraphType::Text);
-                paragraph.push_text(&format!("[^{}]: ", name));
+                self.footnote_blocks = 0;
+                self.start_paragraph(ParagraphType::Text);
+                self.push_raw(&format!("[^{}]: ", name));
             }
             Tag::Table(_) => {
                 self.close_open_paragraphs();
@@ -663,7 +809,13 @@ impl MarkdownBuilder {
                     paragraphs: Vec::new(),
                 });
             }
-            Tag::HtmlBlock | Tag::Superscript | Tag::Subscript | Tag::MetadataBlock(_) => {
+            Tag::HtmlBlock => {
+                if !self.in_footnote {
+                    self.html_block = Some(String::new());
+                    self.start_paragraph(ParagraphType::Text);
+                }
+            }
+            Tag::Superscript | Tag::Subscript | Tag::MetadataBlock(_) => {
                 // Currently unsupported tags.
             }
         }
@@ -778,10 +930,12 @@ impl MarkdownBuilder {
                     self.add_paragraph_to_parent(paragraph);
                 }
             }
-            TagEnd::HtmlBlock
-            | TagEnd::MetadataBlock(_)
-            | TagEnd::Superscript
-            | TagEnd::Subscript => {
+            TagEnd::HtmlBlock => {
+                if let Some(source) = self.html_block.take() {
+                    self.finish_html_block(source.trim_end());
+                }
+            }
+            TagEnd::MetadataBlock(_) | TagEnd::Superscript | TagEnd::Subscript => {
                 // Currently unsupported block types; ignore closures.
             }
         }
@@ -844,18 +998,38 @@ impl MarkdownBuilder {
         self.push_text(text.as_ref());
     }
 
-    fn handle_html(&mut self, html: &str) {
-        let Some(html) = self.strip_html_comments(html) else {
+    /// Turns the lines of an HTML block that were read into a single span with the
+    /// given source. Nothing remains of a block of comments.
+    fn finish_html_block(&mut self, source: &str) {
+        let Some(BlockContext::Paragraph(context)) = self.stack.pop() else {
             return;
         };
+        let mut display = context.finish().content().to_vec();
+        if display.is_empty() {
+            return;
+        }
+        if let Some(last) = display.last_mut() {
+            last.text.truncate(last.text.trim_end_matches('\n').len());
+        }
+        let span = Span::new_text("")
+            .with_children(display)
+            .with_raw(SourceFormat::Markdown, source);
+        self.add_paragraph_to_parent(Paragraph::new_text().with_content(vec![span]));
+    }
+
+    /// Handles a tag, or a line of an HTML block. For the former, `source` is what
+    /// to write if the document model has no equivalent for it.
+    fn handle_html(&mut self, html: &str, source: Option<String>) {
+        let html = self.strip_html_comments(html);
+        let html = html.as_deref().unwrap_or_default();
 
         let trimmed = html.trim();
         if trimmed.is_empty() {
-            return;
-        }
-
-        if trimmed.starts_with("<!--") && trimmed.ends_with("-->") {
-            // Drop HTML comments entirely.
+            if let Some(source) = source {
+                // Comments don't show up in the document, but are still there.
+                let comment = Span::new_text("").with_raw(SourceFormat::Markdown, source);
+                self.ensure_paragraph().push_span(comment);
+            }
             return;
         }
 
@@ -894,7 +1068,10 @@ impl MarkdownBuilder {
             return;
         }
 
-        self.push_text(html.as_ref());
+        match source {
+            Some(source) => self.push_raw(&source),
+            None => self.push_text(html),
+        }
     }
 
     fn current_paragraph_inline_end(&mut self, style: InlineStyle) {
@@ -903,11 +1080,18 @@ impl MarkdownBuilder {
         // cell or definition term as well as an ordinary paragraph. Otherwise a
         // style closed mid-content (e.g. `*a* b`) would never be popped and the
         // following text would leak inside it.
+        if let Some(context) = self.inline_context() {
+            context.end_inline(style);
+        }
+    }
+
+    /// The context that inline content is added to, if there is one open.
+    fn inline_context(&mut self) -> Option<&mut ParagraphContext> {
         match self.stack.last_mut() {
             Some(BlockContext::Paragraph(context))
             | Some(BlockContext::TableCell { context, .. })
-            | Some(BlockContext::DefinitionTitle { context }) => context.end_inline(style),
-            _ => {}
+            | Some(BlockContext::DefinitionTitle { context }) => Some(context),
+            _ => None,
         }
     }
 
@@ -1289,10 +1473,7 @@ impl ParagraphContext {
         let target = self.span_target_mut();
 
         if let Some(last) = target.last_mut() {
-            if last.style == InlineStyle::None
-                && last.link_target.is_none()
-                && last.children.is_empty()
-            {
+            if Self::is_plain(last) {
                 if last.ends_with_whitespace() {
                     return;
                 }
@@ -1311,10 +1492,7 @@ impl ParagraphContext {
 
         if inline_active {
             if let Some(last) = target.last_mut() {
-                if last.style == InlineStyle::None
-                    && last.link_target.is_none()
-                    && last.children.is_empty()
-                {
+                if Self::is_plain(last) {
                     last.text.push('\n');
                     return;
                 }
@@ -1389,14 +1567,15 @@ impl ParagraphContext {
     }
 
     fn can_merge(a: &Span, b: &Span) -> bool {
-        a.style == InlineStyle::None
-            && b.style == InlineStyle::None
-            && a.link_target.is_none()
-            && b.link_target.is_none()
-            && a.children.is_empty()
-            && b.children.is_empty()
-            && !a.text.contains('\n')
-            && !b.text.contains('\n')
+        Self::is_plain(a) && Self::is_plain(b) && !a.text.contains('\n') && !b.text.contains('\n')
+    }
+
+    /// Whether the span consists of nothing but text.
+    fn is_plain(span: &Span) -> bool {
+        span.style == InlineStyle::None
+            && span.link_target.is_none()
+            && span.children.is_empty()
+            && span.raw.is_none()
     }
 
     fn finish(mut self) -> Paragraph {
@@ -1815,7 +1994,7 @@ fn write_table<W: Write>(
 fn encode_table_cell(spans: &[Span]) -> std::io::Result<String> {
     let rendered = render_spans_to_string(spans)?;
     // Flatten newlines — pipe tables are single-line per cell — and escape pipes.
-    let flattened = rendered.replace('\n', " ");
+    let flattened = restore_source(&rendered).replace('\n', " ");
     Ok(flattened.replace('|', "\\|"))
 }
 
@@ -1905,6 +2084,9 @@ fn write_span<W: Write>(
     has_more_siblings: bool,
     next_char: Option<char>,
 ) -> std::io::Result<()> {
+    if let Some(source) = span.raw_source(SourceFormat::Markdown) {
+        return state.write_chunk(writer, &protect_source(source));
+    }
     match span.style {
         InlineStyle::Link => {
             if let Some(target) = &span.link_target {
@@ -2009,6 +2191,9 @@ fn first_emitted_char(spans: &[Span]) -> Option<char> {
 }
 
 fn span_first_char(span: &Span) -> Option<char> {
+    if let Some(source) = span.raw_source(SourceFormat::Markdown) {
+        return source.chars().next();
+    }
     match span.style {
         InlineStyle::Link => {
             if span.link_target.is_some() {
@@ -2035,6 +2220,46 @@ fn content_first_char(span: &Span) -> Option<char> {
         .chars()
         .next()
         .or_else(|| first_emitted_char(&span.children))
+}
+
+/// Stand-ins for the whitespace in raw source, from a private use area of Unicode,
+/// that keep the lines from being wrapped there.
+const PROTECTED_SPACE: char = '\u{10FF20}';
+const PROTECTED_TAB: char = '\u{10FF09}';
+/// Marks the start of a line of raw source, which must not be escaped.
+const PROTECTED_LINE: char = '\u{10FF0A}';
+
+/// Prepares raw source for wrapping. See [`restore_source`].
+fn protect_source(source: &str) -> String {
+    let mut output = String::from(PROTECTED_LINE);
+    for ch in source.chars() {
+        match ch {
+            ' ' => output.push(PROTECTED_SPACE),
+            '\t' => output.push(PROTECTED_TAB),
+            '\n' => {
+                output.push('\n');
+                output.push(PROTECTED_LINE);
+            }
+            ch => output.push(ch),
+        }
+    }
+    // What comes after a line break is an ordinary line.
+    if source.ends_with('\n') {
+        output.pop();
+    }
+    output
+}
+
+/// Undoes [`protect_source`] in text that is ready to be written.
+fn restore_source(text: &str) -> Cow<'_, str> {
+    if !text.contains([PROTECTED_SPACE, PROTECTED_TAB, PROTECTED_LINE]) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(
+        text.replace(PROTECTED_SPACE, " ")
+            .replace(PROTECTED_TAB, "\t")
+            .replace(PROTECTED_LINE, ""),
+    )
 }
 
 fn render_spans_to_string(spans: &[Span]) -> std::io::Result<String> {
@@ -2123,7 +2348,7 @@ fn write_heading<W: Write>(
     let content = render_spans_to_string(spans)?
         .replace("\\\n", " ")
         .replace('\n', " ");
-    writeln!(writer, "{}{} {}", prefix, marker, content)
+    writeln!(writer, "{}{} {}", prefix, marker, restore_source(&content))
 }
 
 fn write_wrapped_lines<W: Write>(
@@ -2145,7 +2370,7 @@ fn write_wrapped_lines<W: Write>(
             if wrote_line {
                 writeln!(writer)?;
             }
-            writer.write_all(line.as_bytes())?;
+            writer.write_all(restore_source(&line).as_bytes())?;
             wrote_line = true;
         }
     }
@@ -2190,7 +2415,15 @@ fn wrap_single_line(line: &str, first_prefix: &str, continuation_prefix: &str) -
         let pending_len = pending_whitespace.chars().count();
         let token_len = token.chars().count();
 
-        if current_len + pending_len + token_len > LINE_WIDTH && current_len > base_len {
+        // At the start of a line, a comment or tag may be the start of an HTML block.
+        let is_raw_html = token
+            .strip_prefix(PROTECTED_LINE)
+            .is_some_and(|source| source.starts_with('<'));
+
+        if current_len + pending_len + token_len > LINE_WIDTH
+            && current_len > base_len
+            && !is_raw_html
+        {
             lines.push(current_line);
             current_line = String::new();
             current_line.push_str(continuation_prefix);

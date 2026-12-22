@@ -226,7 +226,7 @@ pub(crate) fn splice(
 /// Whether this is a paragraph without any text.
 pub(crate) fn is_empty(paragraph: &Paragraph) -> bool {
     matches!(paragraph, Paragraph::Text { content }
-        if content.iter().all(|span| span.is_content_empty()))
+        if content.iter().all(|span| span.is_content_empty() && span.raw.is_none()))
 }
 
 /// A stretch of source text that consists of blocks.

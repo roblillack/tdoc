@@ -85,6 +85,10 @@ name = "markdown_import"
 required-features = ["markdown"]
 
 [[test]]
+name = "markdown_raw"
+required-features = ["markdown"]
+
+[[test]]
 name = "markdown_roundtrips"
 required-features = ["markdown"]
 
