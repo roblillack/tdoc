@@ -991,7 +991,7 @@ impl<'a> Parser<'a> {
         trim_trailing_line_breaks(&mut content);
         trim_trailing_inline_whitespace(&mut content);
 
-        Ok(TableCell { is_header, content })
+        Ok(TableCell::new(is_header).with_content(content))
     }
 
     fn next_table_token(&mut self) -> Result<Option<Token>, HtmlError> {

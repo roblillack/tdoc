@@ -129,7 +129,7 @@ Whatever format you read, tdoc parses it into the same document tree, a hierarch
 - **Lists** - ordered (`<ol>`) or unordered (`<ul>`)
 - **Checklists** (`<ul>` whose items begin with checkboxes, or Markdown `- [ ]` task lists)
 - **Blockquotes** (`<blockquote>`)
-- **Tables** (`<table>`)
+- **Tables** (`<table>`), with the alignment of the columns in Markdown
 - **Horizontal rules** (HTML `<hr>`, Markdown `---`)
 - **Definition lists** (HTML `<dl>`, Markdown `Term`/`: definition`)
 

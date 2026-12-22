@@ -4,8 +4,8 @@ use crate::inline::merge_adjacent_spans;
 use crate::metadata;
 use crate::source::{self, Inner, SourceBlock, SourceDocument, SourceItem};
 use crate::{
-    ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, ParagraphType, SourceFormat,
-    Span, TableCell, TableRow,
+    Alignment, ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, ParagraphType,
+    SourceFormat, Span, TableCell, TableRow,
 };
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::borrow::Cow;
@@ -481,8 +481,10 @@ impl MarkdownBuilder {
                         let paragraph = Paragraph::new_quote().with_children(children);
                         self.add_paragraph_to_parent(paragraph);
                     }
-                    Some(BlockContext::Table { rows, .. }) => {
-                        let paragraph = Paragraph::new_table().with_rows(rows);
+                    Some(BlockContext::Table {
+                        rows, alignments, ..
+                    }) => {
+                        let paragraph = build_table(rows, &alignments);
                         self.add_paragraph_to_parent(paragraph);
                     }
                     Some(BlockContext::TableRow { cells }) => {
@@ -498,7 +500,7 @@ impl MarkdownBuilder {
                             Paragraph::Text { content } => content,
                             _ => Vec::new(),
                         };
-                        let cell = TableCell { is_header, content };
+                        let cell = TableCell::new(is_header).with_content(content);
                         if let Some(BlockContext::TableRow { cells }) = self.stack.last_mut() {
                             cells.push(cell);
                         }
@@ -780,11 +782,12 @@ impl MarkdownBuilder {
                 self.start_paragraph(ParagraphType::Text);
                 self.push_raw(&format!("[^{}]: ", name));
             }
-            Tag::Table(_) => {
+            Tag::Table(alignments) => {
                 self.close_open_paragraphs();
                 self.stack.push(BlockContext::Table {
                     rows: Vec::new(),
                     in_head: false,
+                    alignments: alignments.into_iter().map(alignment_of).collect(),
                 });
             }
             Tag::TableHead => {
@@ -890,7 +893,7 @@ impl MarkdownBuilder {
                         Paragraph::Text { content } => content,
                         _ => Vec::new(),
                     };
-                    let cell = TableCell { is_header, content };
+                    let cell = TableCell::new(is_header).with_content(content);
                     if let Some(BlockContext::TableRow { cells }) = self.stack.last_mut() {
                         cells.push(cell);
                     }
@@ -899,7 +902,9 @@ impl MarkdownBuilder {
             TagEnd::TableRow | TagEnd::TableHead => {
                 if let Some(BlockContext::TableRow { cells }) = self.stack.pop() {
                     if !cells.is_empty() {
-                        if let Some(BlockContext::Table { rows, in_head }) = self.stack.last_mut() {
+                        if let Some(BlockContext::Table { rows, in_head, .. }) =
+                            self.stack.last_mut()
+                        {
                             rows.push(TableRow { cells });
                             if matches!(tag, TagEnd::TableHead) {
                                 *in_head = false;
@@ -909,8 +914,11 @@ impl MarkdownBuilder {
                 }
             }
             TagEnd::Table => {
-                if let Some(BlockContext::Table { rows, .. }) = self.stack.pop() {
-                    let paragraph = Paragraph::new_table().with_rows(rows);
+                if let Some(BlockContext::Table {
+                    rows, alignments, ..
+                }) = self.stack.pop()
+                {
+                    let paragraph = build_table(rows, &alignments);
                     self.add_paragraph_to_parent(paragraph);
                 }
             }
@@ -1393,6 +1401,8 @@ enum BlockContext {
     Table {
         rows: Vec<TableRow>,
         in_head: bool,
+        /// One for each column.
+        alignments: Vec<Option<Alignment>>,
     },
     TableRow {
         cells: Vec<TableCell>,
@@ -1946,6 +1956,24 @@ fn write_definition_list<W: Write>(
     Ok(())
 }
 
+fn alignment_of(alignment: pulldown_cmark::Alignment) -> Option<Alignment> {
+    match alignment {
+        pulldown_cmark::Alignment::None => None,
+        pulldown_cmark::Alignment::Left => Some(Alignment::Left),
+        pulldown_cmark::Alignment::Center => Some(Alignment::Center),
+        pulldown_cmark::Alignment::Right => Some(Alignment::Right),
+    }
+}
+
+fn build_table(mut rows: Vec<TableRow>, alignments: &[Option<Alignment>]) -> Paragraph {
+    for row in &mut rows {
+        for (cell, alignment) in row.cells.iter_mut().zip(alignments) {
+            cell.alignment = *alignment;
+        }
+    }
+    Paragraph::new_table().with_rows(rows)
+}
+
 fn write_table<W: Write>(
     writer: &mut W,
     rows: &[TableRow],
@@ -2001,8 +2029,16 @@ fn write_table<W: Write>(
 
     let write_separator = |writer: &mut W, prefix: &str| -> std::io::Result<()> {
         write!(writer, "{}|", prefix)?;
-        for &w in &widths {
-            write!(writer, "{}|", "-".repeat(w + 2))?;
+        for (col, &w) in widths.iter().enumerate() {
+            // Markdown has one alignment per column, so the first cell that has one decides.
+            let cells = rows.iter().filter_map(|row| row.cells.get(col));
+            let (start, end) = match cells.flat_map(|cell| cell.alignment).next() {
+                None => ("-", "-"),
+                Some(Alignment::Left) => (":", "-"),
+                Some(Alignment::Center) => (":", ":"),
+                Some(Alignment::Right) => ("-", ":"),
+            };
+            write!(writer, "{start}{}{end}|", "-".repeat(w))?;
         }
         writeln!(writer)?;
         Ok(())

@@ -613,14 +613,24 @@ impl TableRow {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The horizontal alignment of a [`TableCell`].
+pub enum Alignment {
+    Left,
+    Center,
+    Right,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 /// A single cell inside a [`TableRow`].
 ///
 /// Cells hold inline [`Span`](crate::Span) content and a flag distinguishing
-/// header cells (`<th>`) from data cells (`<td>`). Tables use left-aligned
-/// content by default and do not carry any explicit alignment information.
+/// header cells (`<th>`) from data cells (`<td>`).
 pub struct TableCell {
     pub is_header: bool,
+    /// How the content is aligned, if that is specified. In Markdown, all cells
+    /// of a column have the same alignment. Other formats don't support it yet.
+    pub alignment: Option<Alignment>,
     pub content: Vec<Span>,
 }
 
@@ -629,6 +639,7 @@ impl TableCell {
     pub fn new(is_header: bool) -> Self {
         Self {
             is_header,
+            alignment: None,
             content: Vec::new(),
         }
     }
@@ -641,6 +652,12 @@ impl TableCell {
     /// Creates a header cell (`<th>`) with empty content.
     pub fn new_header() -> Self {
         Self::new(true)
+    }
+
+    /// Sets the alignment of the cell.
+    pub fn with_alignment(mut self, alignment: Option<Alignment>) -> Self {
+        self.alignment = alignment;
+        self
     }
 
     /// Replaces the inline content of the cell.

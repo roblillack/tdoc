@@ -1,6 +1,6 @@
 use std::io::Cursor;
 
-use tdoc::{markdown, Document, Paragraph, SourceDocument, Span};
+use tdoc::{markdown, Alignment, Document, Paragraph, SourceDocument, Span, TableCell, TableRow};
 
 /// One of everything the document model can't represent.
 const SOURCE: &str = "\
@@ -657,4 +657,46 @@ fn code_blocks_keep_their_fences() {
         replace("a\n~~~~~\n"),
         "- a\n\n  ```rust {x=1}\n  a\n  ~~~~~\n  ```\n\nEnd\n"
     );
+}
+
+#[test]
+fn edited_tables_keep_their_alignment() {
+    let source = "*Text*\n\n| a | b | c | d |\n|---|:--|:-:|--:|\n| 1 | 2 | 3 | 4 |\n\n*End*\n";
+    let edited = edit(source, |paragraphs| match &mut paragraphs[1] {
+        Paragraph::Table { rows } => {
+            rows[1].cells[0].content = vec![Span::new_text("long")];
+        }
+        other => panic!("not a table: {other:?}"),
+    });
+    assert_eq!(
+        edited,
+        "*Text*\n\n\
+         | a    | b   | c   | d   |\n\
+         |------|:----|:---:|----:|\n\
+         | long | 2   | 3   | 4   |\n\n\
+         *End*\n"
+    );
+    // Nothing changes when reading it again.
+    let (original, reparsed) = (parse(source), parse(&edited));
+    let alignments = |parsed: &SourceDocument| match &parsed.document().paragraphs[1] {
+        Paragraph::Table { rows } => rows
+            .iter()
+            .flat_map(|row| &row.cells)
+            .map(|cell| cell.alignment)
+            .collect::<Vec<_>>(),
+        other => panic!("not a table: {other:?}"),
+    };
+    assert_eq!(alignments(&original), alignments(&reparsed));
+}
+
+#[test]
+fn tables_without_a_header_keep_their_alignment() {
+    let cell = TableCell::new_data()
+        .with_alignment(Some(Alignment::Right))
+        .with_content(vec![Span::new_text("1")]);
+    let table = Paragraph::new_table().with_rows(vec![TableRow::new().with_cells(vec![cell])]);
+    let mut output = Vec::new();
+    markdown::write(&mut output, &Document::new().with_paragraphs(vec![table])).unwrap();
+    let output = String::from_utf8(output).unwrap();
+    assert_eq!(output, "|     |\n|----:|\n| 1   |\n");
 }
