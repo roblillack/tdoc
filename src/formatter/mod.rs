@@ -496,11 +496,8 @@ impl<W: Write> Formatter<W> {
                     let base_prefix = continuation_prefix;
                     // The first line may contain the marker of an outer list item.
                     let first_prefix = if idx == 0 { prefix } else { base_prefix };
-                    let bullet_prefix = Self::bullet_item_prefix(
-                        first_prefix,
-                        &self.style.unordered_list_item_prefix,
-                        entry,
-                    );
+                    let bullet_prefix =
+                        format!("{}{}", first_prefix, self.style.unordered_list_item_prefix);
                     let bullet_continuation = {
                         let desired_width = bullet_prefix.chars().count();
                         let current_width = base_prefix.chars().count();
@@ -574,17 +571,6 @@ impl<W: Write> Formatter<W> {
             }
         }
         Ok(())
-    }
-
-    /// Returns the prefix of the first line of a bullet list item. An item that
-    /// starts with a bullet list or a checklist does not show a marker of its own.
-    fn bullet_item_prefix(prefix: &str, marker: &str, entry: &[Paragraph]) -> String {
-        match entry.first().map(|p| p.paragraph_type()) {
-            Some(ParagraphType::UnorderedList | ParagraphType::Checklist) => {
-                format!("{}{}", prefix, " ".repeat(marker.chars().count()))
-            }
-            _ => format!("{}{}", prefix, marker),
-        }
     }
 
     /// Renders an alert, which has a colored bar on its left, or else a line on each side.
@@ -3183,7 +3169,7 @@ mod tests {
         let mut output = Vec::new();
         let mut formatter = Formatter::new_ascii(&mut output);
 
-        // Ensure a list item that only contains another list does not reintroduce bullets for nested paragraphs
+        // Ensure a list item that only contains another list shows both bullets, but only on the first line
         let doc = doc(vec![ul_(vec![li_(vec![ul_(vec![li_(vec![
             p__("Inner item primary text."),
             p__("Inner item follow-up paragraph."),
@@ -3192,9 +3178,8 @@ mod tests {
         formatter.write_document(&doc).unwrap();
         let result = String::from_utf8(output).unwrap();
 
-        assert!(result.contains("    • Inner item primary text."));
+        assert!(result.contains(" •  • Inner item primary text."));
         assert!(result.contains("      Inner item follow-up paragraph."));
-        assert!(!result.contains(" •  • "));
         assert!(!result.contains("• Inner item follow-up paragraph."));
     }
 
@@ -3384,7 +3369,7 @@ mod tests {
     }
 
     #[test]
-    fn test_lists_in_quotes_at_start_of_list_items() {
+    fn test_lists_at_start_of_list_items() {
         let bullets = || ul_(vec![li_(vec![p__("a")]), li_(vec![p__("b")])]);
         let checklist = || {
             Paragraph::new_checklist().with_checklist_items(vec![
@@ -3394,9 +3379,9 @@ mod tests {
         };
 
         for (paragraph, expected) in [
-            (bullets(), "    • a\n   \n    • b"),
+            (bullets(), " •  • a\n   \n    • b"),
             (quote_(vec![bullets()]), " • |  • a\n   | \n   |  • b"),
-            (checklist(), "   [✓] a\n   [ ] b"),
+            (checklist(), " • [✓] a\n   [ ] b"),
             (quote_(vec![checklist()]), " • | [✓] a\n   | [ ] b"),
         ] {
             let mut output = Vec::new();
