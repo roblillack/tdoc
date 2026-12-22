@@ -138,7 +138,8 @@ fn editing_a_paragraph_changes_nothing_else() {
             "Setext title\n============\n",
             "# New Setext title\n",
         ),
-        ("Directly", "Directly below.\n", "\nNew Directly below.\n"),
+        ("Directly", "Directly below.\n", "New Directly below.\n"),
+        ("Deep", "Deep heading", "New Deep heading"),
         ("empty paragraph", "An empty", "New An empty"),
     ] {
         let output = edit(SOURCE, |paragraphs| {
@@ -633,4 +634,27 @@ fn random_edits_inside_containers_survive_a_roundtrip() {
         assert_eq!(splice(&reparsed, &document), output, "round {round}");
         assert_eq!(output.contains('\r'), round % 2 == 1);
     }
+}
+
+#[test]
+fn code_blocks_keep_their_fences() {
+    let source = "- a\n\n  ~~~~ rust {x=1}\n  fn a() {}\n\n  fn b() {}\n  ~~~~\n\nEnd\n";
+    let replace = |code: &str| {
+        edit(source, |paragraphs| {
+            assert!(edit_text(paragraphs, "fn", code));
+        })
+    };
+    assert_eq!(
+        replace("fn a() {}\n\nfn c() {}\n"),
+        source.replace("fn b", "fn c")
+    );
+    assert_eq!(
+        replace("```\n"),
+        source.replace("fn a() {}\n\n  fn b() {}", "```")
+    );
+    // The code would end at its second line.
+    assert_eq!(
+        replace("a\n~~~~~\n"),
+        "- a\n\n  ```\n  a\n  ~~~~~\n  ```\n\nEnd\n"
+    );
 }

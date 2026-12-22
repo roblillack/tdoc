@@ -126,3 +126,10 @@ fn code_block_in_a_tight_list_item_is_not_part_of_the_text() {
     use tdoc::ParagraphType::{CodeBlock, Text};
     assert_eq!(types, [vec![Text, CodeBlock], vec![Text, Text]]);
 }
+
+#[test]
+fn code_with_a_fence_gets_a_longer_one() {
+    let source = "````\n```rust\ncode\n```\n````\n\nEnd\n";
+    let document = markdown::parse(Cursor::new(source)).unwrap();
+    assert_eq!(write_markdown(&document), source);
+}
