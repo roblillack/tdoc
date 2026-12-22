@@ -89,5 +89,9 @@ name = "markdown_roundtrips"
 required-features = ["markdown"]
 
 [[test]]
+name = "markdown_splicing"
+required-features = ["markdown"]
+
+[[test]]
 name = "snapshot_tests"
 required-features = ["markdown"]
