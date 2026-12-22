@@ -1461,7 +1461,7 @@ dependencies = [
 
 [[package]]
 name = "tdoc"
-version = "0.13.0-beta.2"
+version = "0.13.0-beta.3"
 dependencies = [
  "asciidoc-parser",
  "assert_matches",
