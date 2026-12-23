@@ -1397,7 +1397,9 @@ fn normalize_paragraph_spaces(paragraph: &mut Paragraph) {
     }
 
     match paragraph {
-        Paragraph::Quote { children } | Paragraph::Alert { children, .. } => {
+        Paragraph::Quote { children }
+        | Paragraph::Alert { children, .. }
+        | Paragraph::Footnote { children, .. } => {
             for child in children {
                 normalize_paragraph_spaces(child);
             }

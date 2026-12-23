@@ -180,14 +180,19 @@ impl<'a> SourceTracker<'a> {
                     self.frames.push(Frame::new(builder.stack.len() - 1, start));
                     return;
                 }
-                Event::Start(Tag::BlockQuote(_) | Tag::List(_)) => {
+                Event::Start(Tag::BlockQuote(_) | Tag::List(_) | Tag::FootnoteDefinition(_)) => {
                     self.start_block(builder, &event, range.start);
                     builder.handle_event(event, self.content, range.clone());
                     let start = range.start;
                     self.frames.push(Frame::new(builder.stack.len() - 1, start));
                     return;
                 }
-                Event::End(TagEnd::Item | TagEnd::BlockQuote(_) | TagEnd::List(_)) => {
+                Event::End(
+                    TagEnd::Item
+                    | TagEnd::BlockQuote(_)
+                    | TagEnd::List(_)
+                    | TagEnd::FootnoteDefinition,
+                ) => {
                     self.end_container(builder, event, range);
                     return;
                 }
@@ -259,10 +264,16 @@ impl<'a> SourceTracker<'a> {
             }
         } else if matches!(event, Event::Start(Tag::CodeBlock(CodeBlockKind::Indented))) {
             // The indentation that makes it code belongs to the block, but is
-            // not a part of the range.
+            // not a part of the range. In a footnote, that of the first block tells
+            // nothing about the others.
+            let context = self.frame().context;
+            let in_footnote = matches!(
+                builder.stack.get(context),
+                Some(BlockContext::Footnote { .. })
+            );
             match self.unindented(start) {
-                Some(line) => start = line,
-                None => self.frame().opaque = true,
+                Some(line) if !in_footnote => start = line,
+                _ => self.frame().opaque = true,
             }
         }
         self.frame().block_start.get_or_insert(start);
@@ -432,11 +443,6 @@ fn empty_paragraphs(content: &str, gap: Range<usize>) -> Vec<usize> {
 struct MarkdownBuilder {
     stack: Vec<BlockContext>,
     in_html_comment: bool,
-    /// Whether a footnote definition is open. It is a single paragraph that takes
-    /// in all blocks of the footnote.
-    in_footnote: bool,
-    /// Number of blocks in the footnote that is open.
-    footnote_blocks: usize,
     /// The source of the raw HTML block that is open.
     html_block: Option<String>,
     /// Everything up to this offset has been dealt with already.
@@ -453,8 +459,6 @@ impl MarkdownBuilder {
                 paragraphs: Vec::new(),
             }],
             in_html_comment: false,
-            in_footnote: false,
-            footnote_blocks: 0,
             html_block: None,
             skip_until: 0,
             alert_text: None,
@@ -471,8 +475,15 @@ impl MarkdownBuilder {
                         let paragraph = ctx.finish();
                         self.add_paragraph_to_parent(paragraph);
                     }
-                    Some(BlockContext::List { ordered, runs }) => {
-                        for paragraph in Self::finish_list(ordered, runs) {
+                    Some(BlockContext::List {
+                        ordered,
+                        runs,
+                        footnotes,
+                    }) => {
+                        for paragraph in Self::finish_list(ordered, runs)
+                            .into_iter()
+                            .chain(footnotes)
+                        {
                             self.add_paragraph_to_parent(paragraph);
                         }
                     }
@@ -480,13 +491,19 @@ impl MarkdownBuilder {
                         paragraphs,
                         checklist_state,
                     }) => {
-                        if let Some(BlockContext::List { runs, .. }) = self.stack.last_mut() {
-                            Self::add_item_to_list(runs, paragraphs, checklist_state);
+                        if let Some(BlockContext::List {
+                            runs, footnotes, ..
+                        }) = self.stack.last_mut()
+                        {
+                            Self::add_item_to_list(runs, footnotes, paragraphs, checklist_state);
                         }
                     }
                     Some(BlockContext::Quote { alert, children }) => {
                         let paragraph = Paragraph::quote_or_alert(alert, children);
                         self.add_paragraph_to_parent(paragraph);
+                    }
+                    Some(BlockContext::Footnote { label, children }) => {
+                        self.add_paragraph_to_parent(Paragraph::Footnote { label, children });
                     }
                     Some(BlockContext::Table {
                         rows, alignments, ..
@@ -591,22 +608,6 @@ impl MarkdownBuilder {
                 }
                 self.handle_end_tag(TagEnd::Image);
             }
-            Event::End(TagEnd::FootnoteDefinition) => {
-                // A footnote of several blocks can't be put back together from
-                // a single paragraph.
-                if self.footnote_blocks > 1 && self.stack.len() == 2 {
-                    let source = content[range].trim_end().replace('\r', "");
-                    if let Some(context) = self.inline_context() {
-                        let display = std::mem::take(&mut context.spans);
-                        context.spans.push(
-                            Span::new_text("")
-                                .with_children(display)
-                                .with_raw(SourceFormat::Markdown, source),
-                        );
-                    }
-                }
-                self.handle_end_tag(TagEnd::FootnoteDefinition);
-            }
             Event::End(tag_end) => self.handle_end_tag(tag_end),
             Event::Text(text) => self.handle_text(text.as_ref()),
             Event::Html(html) => {
@@ -621,7 +622,8 @@ impl MarkdownBuilder {
             }
             Event::Code(text) => self.push_code(text.as_ref()),
             Event::FootnoteReference(reference) => {
-                self.push_raw(&format!("[^{}]", reference));
+                let span = Span::new_footnote(reference.into_string());
+                self.ensure_paragraph().push_span(span);
             }
             Event::InlineMath(math) | Event::DisplayMath(math) => {
                 self.push_text(math.as_ref());
@@ -709,26 +711,10 @@ impl MarkdownBuilder {
     }
 
     fn handle_start_tag(&mut self, tag: Tag<'_>) {
-        if self.in_footnote
-            && matches!(
-                tag,
-                Tag::Paragraph
-                    | Tag::Heading { .. }
-                    | Tag::CodeBlock(_)
-                    | Tag::HtmlBlock
-                    | Tag::List(_)
-                    | Tag::BlockQuote(_)
-                    | Tag::Table(_)
-            )
-        {
-            self.footnote_blocks += 1;
-        }
-        if !self.in_footnote
-            && matches!(
-                tag,
-                Tag::Paragraph | Tag::Heading { .. } | Tag::CodeBlock(_) | Tag::HtmlBlock
-            )
-        {
+        if matches!(
+            tag,
+            Tag::Paragraph | Tag::Heading { .. } | Tag::CodeBlock(_) | Tag::HtmlBlock
+        ) {
             // The text of a tight list item is not enclosed in tags, and neither
             // is raw HTML. Both end where another block starts.
             self.close_open_paragraphs();
@@ -761,6 +747,7 @@ impl MarkdownBuilder {
                 self.stack.push(BlockContext::List {
                     ordered,
                     runs: Vec::new(),
+                    footnotes: Vec::new(),
                 });
             }
             Tag::Item => {
@@ -802,10 +789,10 @@ impl MarkdownBuilder {
             }
             Tag::FootnoteDefinition(name) => {
                 self.close_open_paragraphs();
-                self.in_footnote = true;
-                self.footnote_blocks = 0;
-                self.start_paragraph(ParagraphType::Text);
-                self.push_raw(&format!("[^{}]: ", name));
+                self.stack.push(BlockContext::Footnote {
+                    label: name.into_string(),
+                    children: Vec::new(),
+                });
             }
             Tag::Table(alignments) => {
                 self.close_open_paragraphs();
@@ -849,10 +836,8 @@ impl MarkdownBuilder {
                 });
             }
             Tag::HtmlBlock => {
-                if !self.in_footnote {
-                    self.html_block = Some(String::new());
-                    self.start_paragraph(ParagraphType::Text);
-                }
+                self.html_block = Some(String::new());
+                self.start_paragraph(ParagraphType::Text);
             }
             Tag::Superscript | Tag::Subscript | Tag::MetadataBlock(_) => {
                 // Currently unsupported tags.
@@ -874,8 +859,16 @@ impl MarkdownBuilder {
             }
             TagEnd::List(_) => {
                 self.close_open_paragraphs();
-                if let Some(BlockContext::List { ordered, runs }) = self.stack.pop() {
-                    for paragraph in Self::finish_list(ordered, runs) {
+                if let Some(BlockContext::List {
+                    ordered,
+                    runs,
+                    footnotes,
+                }) = self.stack.pop()
+                {
+                    for paragraph in Self::finish_list(ordered, runs)
+                        .into_iter()
+                        .chain(footnotes)
+                    {
                         self.add_paragraph_to_parent(paragraph);
                     }
                 }
@@ -887,8 +880,11 @@ impl MarkdownBuilder {
                     checklist_state,
                 }) = self.stack.pop()
                 {
-                    if let Some(BlockContext::List { runs, .. }) = self.stack.last_mut() {
-                        Self::add_item_to_list(runs, paragraphs, checklist_state);
+                    if let Some(BlockContext::List {
+                        runs, footnotes, ..
+                    }) = self.stack.last_mut()
+                    {
+                        Self::add_item_to_list(runs, footnotes, paragraphs, checklist_state);
                     }
                 }
             }
@@ -908,8 +904,10 @@ impl MarkdownBuilder {
                 self.finish_paragraph();
             }
             TagEnd::FootnoteDefinition => {
-                self.in_footnote = false;
-                self.finish_paragraph();
+                self.close_open_paragraphs();
+                if let Some(BlockContext::Footnote { label, children }) = self.stack.pop() {
+                    self.add_paragraph_to_parent(Paragraph::Footnote { label, children });
+                }
             }
             TagEnd::TableCell => {
                 if let Some(BlockContext::TableCell { is_header, context }) = self.stack.pop() {
@@ -1265,7 +1263,9 @@ impl MarkdownBuilder {
         match self.stack.get(level) {
             Some(BlockContext::Document { paragraphs })
             | Some(BlockContext::ListItem { paragraphs, .. }) => paragraphs.len(),
-            Some(BlockContext::Quote { children, .. }) => children.len(),
+            Some(
+                BlockContext::Quote { children, .. } | BlockContext::Footnote { children, .. },
+            ) => children.len(),
             _ => 0,
         }
     }
@@ -1280,15 +1280,17 @@ impl MarkdownBuilder {
         if let Some(parent) = self.stack.last_mut() {
             match parent {
                 BlockContext::Document { paragraphs } => paragraphs.push(paragraph),
-                BlockContext::Quote { children, .. } => children.push(paragraph),
+                BlockContext::Quote { children, .. } | BlockContext::Footnote { children, .. } => {
+                    children.push(paragraph)
+                }
                 BlockContext::ListItem {
                     paragraphs: items, ..
                 } => items.push(paragraph),
                 // A paragraph that reached a list without an item of its own
                 // (malformed input) counts as a plain item.
-                BlockContext::List { runs, .. } => {
-                    Self::add_item_to_list(runs, vec![paragraph], None)
-                }
+                BlockContext::List {
+                    runs, footnotes, ..
+                } => Self::add_item_to_list(runs, footnotes, vec![paragraph], None),
                 BlockContext::Paragraph(context) => {
                     context.push_nested_paragraph(paragraph);
                 }
@@ -1335,12 +1337,13 @@ impl MarkdownBuilder {
     /// open run of its kind or starting a new one (see [`ListRun`]).
     fn add_item_to_list(
         runs: &mut Vec<ListRun>,
+        footnotes: &mut Vec<Paragraph>,
         paragraphs: Vec<Paragraph>,
         checklist_state: Option<bool>,
     ) {
         match checklist_state {
             Some(checked) => {
-                let item = Self::build_checklist_item(paragraphs, checked);
+                let item = Self::build_checklist_item(paragraphs, checked, footnotes);
                 match runs.last_mut() {
                     Some(ListRun::Tasks(items)) => items.push(item),
                     _ => runs.push(ListRun::Tasks(vec![item])),
@@ -1353,7 +1356,11 @@ impl MarkdownBuilder {
         }
     }
 
-    fn build_checklist_item(paragraphs: Vec<Paragraph>, checked: bool) -> ChecklistItem {
+    fn build_checklist_item(
+        paragraphs: Vec<Paragraph>,
+        checked: bool,
+        footnotes: &mut Vec<Paragraph>,
+    ) -> ChecklistItem {
         let mut item = ChecklistItem::new(checked);
         let mut content = Vec::new();
 
@@ -1368,7 +1375,7 @@ impl MarkdownBuilder {
                     item.children.extend(
                         entries
                             .into_iter()
-                            .map(|entry| Self::build_checklist_item(entry, false)),
+                            .map(|entry| Self::build_checklist_item(entry, false, footnotes)),
                     );
                 }
                 Paragraph::Text { content: mut spans }
@@ -1389,6 +1396,8 @@ impl MarkdownBuilder {
                     }
                     content.append(&mut spans);
                 }
+                // There is no place for it, so it comes after the list.
+                footnote @ Paragraph::Footnote { .. } => footnotes.push(footnote),
                 _ => {}
             }
         }
@@ -1421,12 +1430,18 @@ enum BlockContext {
         alert: Option<AlertKind>,
         children: Vec<Paragraph>,
     },
+    Footnote {
+        label: String,
+        children: Vec<Paragraph>,
+    },
     List {
         ordered: bool,
         /// The list's items, in order, grouped into runs of the same kind. A
         /// document has no list that mixes plain and task items, so a Markdown
         /// list that does becomes one paragraph per run.
         runs: Vec<ListRun>,
+        /// The footnotes from task items, which can't contain any.
+        footnotes: Vec<Paragraph>,
     },
     ListItem {
         paragraphs: Vec<Paragraph>,
@@ -1930,6 +1945,24 @@ fn write_paragraph<W: Write>(
                 write_paragraph(writer, child, prefix, &quote_continuation)?;
             }
         }
+        Paragraph::Footnote { label, children } => {
+            let marker = footnote_marker(label);
+            if children.iter().all(source::is_empty) {
+                return writeln!(writer, "{prefix}{}", marker.trim_end());
+            }
+            let first_prefix = format!("{prefix}{marker}");
+            let continuation = format!("{continuation_prefix}{FOOTNOTE_INDENTATION}");
+            let mut output = Vec::new();
+            write_paragraphs(&mut output, children, &first_prefix, &continuation)?;
+            // Blank lines don't need the indentation.
+            for line in output.split_inclusive(|byte| *byte == b'\n') {
+                if line.strip_suffix(b"\n") == Some(continuation.as_bytes()) {
+                    writeln!(writer, "{continuation_prefix}")?;
+                } else {
+                    writer.write_all(line)?;
+                }
+            }
+        }
         Paragraph::UnorderedList { entries } => {
             for entry in entries {
                 let bullet_prefix = format!("{}- ", prefix);
@@ -1967,6 +2000,32 @@ fn write_paragraph<W: Write>(
     Ok(())
 }
 
+/// What the lines of a footnote have in front of them, except for the first one.
+const FOOTNOTE_INDENTATION: &str = "    ";
+
+/// What refers to a footnote.
+fn footnote_reference(label: &str) -> String {
+    let mut output = String::from("[^");
+    let mut is_escaped = false;
+    for ch in label.trim().chars() {
+        match ch {
+            '[' | ']' if !is_escaped => output.push('-'),
+            ch if ch.is_whitespace() => output.push(' '),
+            ch => output.push(ch),
+        }
+        is_escaped = ch == '\\' && !is_escaped;
+    }
+    if is_escaped {
+        output.pop();
+    }
+    output.push(']');
+    output
+}
+
+fn footnote_marker(label: &str) -> String {
+    format!("{}: ", footnote_reference(label))
+}
+
 fn alert_marker(alert: &AlertKind) -> String {
     format!("[!{}]", alert.name())
 }
@@ -1988,9 +2047,10 @@ fn can_follow_alert_marker(paragraph: &Paragraph, source: &str) -> bool {
         Paragraph::UnorderedList { .. } | Paragraph::Checklist { .. } => ["- ", "* ", "+ "]
             .iter()
             .any(|marker| line.starts_with(marker)),
-        Paragraph::Table { .. } | Paragraph::HorizontalRule | Paragraph::DefinitionList { .. } => {
-            false
-        }
+        Paragraph::Table { .. }
+        | Paragraph::HorizontalRule
+        | Paragraph::DefinitionList { .. }
+        | Paragraph::Footnote { .. } => false,
         // The other way to write a heading is to underline it.
         _ => line.starts_with('#'),
     }
@@ -2288,6 +2348,9 @@ fn write_span<W: Write>(
             }
         }
         InlineStyle::Code => write_code_span(writer, span, state),
+        InlineStyle::Footnote => {
+            state.write_chunk(writer, &protect_source(&footnote_reference(&span.text)))
+        }
         style => {
             // Emphasis with `_` does not work intraword in CommonMark/GFM, so
             // pick the delimiter based on the surrounding characters.
@@ -2387,6 +2450,7 @@ fn span_first_char(span: &Span) -> Option<char> {
         }
         // A code span always emits at least its opening backtick.
         InlineStyle::Code => Some('`'),
+        InlineStyle::Footnote => Some('['),
         InlineStyle::None => content_first_char(span),
         style => {
             if !span.has_content() {

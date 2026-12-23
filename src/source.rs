@@ -158,7 +158,8 @@ pub struct SourceDocument {
 
 impl SourceDocument {
     /// `blocks` have to be in order, must not overlap, and must cover every
-    /// paragraph of `document` exactly once.
+    /// paragraph of `document` exactly once. Only the footnotes at the end of an
+    /// AsciiDoc document have none, because their source is where they are referred to.
     pub(crate) fn new(
         source: String,
         content_start: usize,
@@ -169,10 +170,10 @@ impl SourceDocument {
             .windows(2)
             .all(|pair| pair[0].range.end <= pair[1].range.start
                 && pair[0].paragraphs.end == pair[1].paragraphs.start));
-        debug_assert_eq!(
-            blocks.last().map_or(0, |block| block.paragraphs.end),
-            document.paragraphs.len()
-        );
+        let covered = blocks.last().map_or(0, |block| block.paragraphs.end);
+        debug_assert!(document.paragraphs[covered..]
+            .iter()
+            .all(|paragraph| matches!(paragraph, Paragraph::Footnote { .. })));
         Self {
             source,
             content_start,
@@ -191,7 +192,8 @@ impl SourceDocument {
         &self.document
     }
 
-    /// The blocks of the source, in order.
+    /// The blocks of the source, in order. The footnotes at the end of an AsciiDoc
+    /// document are not a part of any.
     pub fn blocks(&self) -> &[SourceBlock] {
         &self.blocks
     }
@@ -332,8 +334,10 @@ pub(crate) fn splice(
 
 /// Whether this is a paragraph without any text.
 pub(crate) fn is_empty(paragraph: &Paragraph) -> bool {
-    matches!(paragraph, Paragraph::Text { content }
-        if content.iter().all(|span| span.is_content_empty() && span.raw.is_none()))
+    // A link can show its target.
+    let is_empty =
+        |span: &Span| span.is_content_empty() && span.link_target.is_none() && span.raw.is_none();
+    matches!(paragraph, Paragraph::Text { content } if content.iter().all(is_empty))
 }
 
 /// A stretch of source text that consists of blocks.
@@ -627,6 +631,16 @@ pub(crate) fn similarity(old: &Paragraph, new: &Paragraph) -> u32 {
             Paragraph::Quote { children: old } | Paragraph::Alert { children: old, .. },
             Paragraph::Quote { children: new } | Paragraph::Alert { children: new, .. },
         ) => shared(old, new),
+        (
+            Paragraph::Footnote {
+                label,
+                children: old,
+            },
+            Paragraph::Footnote {
+                label: new_label,
+                children: new,
+            },
+        ) => (shared(old, new) + if label == new_label { 100 } else { 0 }) / 2,
         (Paragraph::Checklist { items: old }, Paragraph::Checklist { items: new }) => {
             shared(old, new)
         }

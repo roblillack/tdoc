@@ -40,6 +40,8 @@ pub enum ParagraphType {
     HorizontalRule,
     /// A definition list (`<dl>`) pairing terms with their descriptions.
     DefinitionList,
+    /// A footnote. It is an `<aside>` in HTML.
+    Footnote,
 }
 
 impl fmt::Display for ParagraphType {
@@ -61,6 +63,7 @@ impl fmt::Display for ParagraphType {
             ParagraphType::Table => "Table",
             ParagraphType::HorizontalRule => "Horizontal Rule",
             ParagraphType::DefinitionList => "Definition List",
+            ParagraphType::Footnote => "Footnote",
         };
         write!(f, "{}", s)
     }
@@ -114,6 +117,7 @@ impl ParagraphType {
             ParagraphType::Table => "table",
             ParagraphType::HorizontalRule => "hr",
             ParagraphType::DefinitionList => "dl",
+            ParagraphType::Footnote => "aside",
         }
     }
 
@@ -306,10 +310,17 @@ pub enum Paragraph {
     HorizontalRule,
     /// A definition list pairing one or more terms with their descriptions.
     DefinitionList { items: Vec<DefinitionItem> },
+    /// A footnote. It is shown elsewhere than where it is in the document, and spans
+    /// with [`InlineStyle::Footnote`] refer to it. Case doesn't matter in labels.
+    Footnote {
+        label: String,
+        children: Vec<Paragraph>,
+    },
 }
 
 impl Paragraph {
-    /// Creates a paragraph with the provided [`ParagraphType`]. An alert is a note.
+    /// Creates a paragraph with the provided [`ParagraphType`]. An alert is a note, and
+    /// the label of a footnote is `1`.
     pub fn new(paragraph_type: ParagraphType) -> Self {
         match paragraph_type {
             ParagraphType::Text => Self::new_text(),
@@ -328,6 +339,7 @@ impl Paragraph {
             ParagraphType::Table => Self::new_table(),
             ParagraphType::HorizontalRule => Self::new_horizontal_rule(),
             ParagraphType::DefinitionList => Self::new_definition_list(),
+            ParagraphType::Footnote => Self::new_footnote("1"),
         }
     }
 
@@ -465,6 +477,22 @@ impl Paragraph {
         Self::DefinitionList { items: Vec::new() }
     }
 
+    /// Convenience constructor for [`ParagraphType::Footnote`].
+    ///
+    /// ```
+    /// use tdoc::{Paragraph, Span};
+    ///
+    /// let text = Paragraph::new_text().with_content(vec![Span::new_text("See below")]);
+    /// let footnote = Paragraph::new_footnote("1").with_children(vec![text]);
+    /// assert_eq!(footnote.footnote_label(), Some("1"));
+    /// ```
+    pub fn new_footnote(label: impl Into<String>) -> Self {
+        Self::Footnote {
+            label: label.into(),
+            children: Vec::new(),
+        }
+    }
+
     /// Returns the [`ParagraphType`] of the current paragraph.
     pub fn paragraph_type(&self) -> ParagraphType {
         match self {
@@ -484,6 +512,7 @@ impl Paragraph {
             Paragraph::Table { .. } => ParagraphType::Table,
             Paragraph::HorizontalRule => ParagraphType::HorizontalRule,
             Paragraph::DefinitionList { .. } => ParagraphType::DefinitionList,
+            Paragraph::Footnote { .. } => ParagraphType::Footnote,
         }
     }
 
@@ -573,6 +602,14 @@ impl Paragraph {
         }
     }
 
+    /// Returns the label of a footnote, or `None` for everything else.
+    pub fn footnote_label(&self) -> Option<&str> {
+        match self {
+            Paragraph::Footnote { label, .. } => Some(label),
+            _ => None,
+        }
+    }
+
     /// The child paragraphs of a quote or alert. Those of an alert have its title in
     /// front of them, for formats that have no other way to show what it is.
     /// See [`AlertKind::title_in`] for what the metadata is needed for.
@@ -588,19 +625,23 @@ impl Paragraph {
         Cow::Owned(output)
     }
 
-    /// Returns the child paragraphs of quotes and alerts (or an empty slice).
+    /// Returns the child paragraphs of quotes, alerts and footnotes (or an empty slice).
     pub fn children(&self) -> &[Paragraph] {
         match self {
-            Paragraph::Quote { children } | Paragraph::Alert { children, .. } => children,
+            Paragraph::Quote { children }
+            | Paragraph::Alert { children, .. }
+            | Paragraph::Footnote { children, .. } => children,
             _ => &[],
         }
     }
 
-    /// Returns mutable child paragraphs of quotes and alerts.
+    /// Returns mutable child paragraphs of quotes, alerts and footnotes.
     pub fn children_mut(&mut self) -> &mut Vec<Paragraph> {
         match self {
-            Paragraph::Quote { children } | Paragraph::Alert { children, .. } => children,
-            _ => panic!("only quotes and alerts hold child paragraphs"),
+            Paragraph::Quote { children }
+            | Paragraph::Alert { children, .. }
+            | Paragraph::Footnote { children, .. } => children,
+            _ => panic!("only quotes, alerts and footnotes hold child paragraphs"),
         }
     }
 
@@ -609,11 +650,12 @@ impl Paragraph {
         match self {
             Paragraph::Quote { .. } => Paragraph::Quote { children },
             Paragraph::Alert { kind, .. } => Paragraph::Alert { kind, children },
-            _ => panic!("only quotes and alerts can hold child paragraphs"),
+            Paragraph::Footnote { label, .. } => Paragraph::Footnote { label, children },
+            _ => panic!("only quotes, alerts and footnotes can hold child paragraphs"),
         }
     }
 
-    /// Appends a child paragraph (used for quotes and alerts).
+    /// Appends a child paragraph (used for quotes, alerts and footnotes).
     pub fn add_child(&mut self, child: Paragraph) {
         self.children_mut().push(child);
     }
@@ -934,6 +976,7 @@ mod tests {
         assert!(!ParagraphType::OrderedList.is_leaf());
         assert!(!ParagraphType::Quote.is_leaf());
         assert!(!ParagraphType::Alert.is_leaf());
+        assert!(!ParagraphType::Footnote.is_leaf());
     }
 
     #[test]

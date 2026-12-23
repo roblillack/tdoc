@@ -120,7 +120,9 @@ monospaced font.
 
 <p><a href="document.adoc#idname">Jumps to anchor in another document</a>.</p>
 
-<p>This paragraph has a footnote.[1: This is the text of the footnote.]</p>
+<p>
+  This paragraph has a footnote.<sup><a class="footnote-ref" href="#fn-1" id="fnref-1">1</a></sup>
+</p>
 
 <h2>Lists</h2>
 
@@ -410,3 +412,8 @@ x = y^2
 <h2>Breaks</h2>
 
 <hr />
+
+<aside class="footnote" id="fn-1" role="doc-footnote">
+  <p class="footnote-label"><a href="#fnref-1">1</a></p>
+  <p>This is the text of the footnote.</p>
+</aside>

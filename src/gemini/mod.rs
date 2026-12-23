@@ -4,6 +4,7 @@
 //! This module provides bidirectional conversion between Gemini text
 //! and FTML documents.
 
+use crate::footnotes;
 use crate::metadata::Metadata;
 use crate::{Document, InlineStyle, Paragraph, ParagraphType, Span};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -293,6 +294,15 @@ fn write_paragraph<W: Write>(
                 write_quoted_paragraph(writer, child, metadata)?;
             }
         }
+        Paragraph::Footnote { label, children } => {
+            let children = footnotes::children_with_label(label, children);
+            for (idx, child) in children.iter().enumerate() {
+                if idx > 0 {
+                    writeln!(writer)?;
+                }
+                write_paragraph(writer, child, metadata)?;
+            }
+        }
         Paragraph::UnorderedList { entries } | Paragraph::OrderedList { entries } => {
             for entry in entries {
                 write!(writer, "* ")?;
@@ -398,6 +408,11 @@ fn write_quoted_paragraph<W: Write>(
                 write_quoted_paragraph(writer, child, metadata)?;
             }
         }
+        Paragraph::Footnote { label, children } => {
+            for child in footnotes::children_with_label(label, children) {
+                write_quoted_paragraph(writer, &child, metadata)?;
+            }
+        }
         _ => {
             write!(writer, "> ")?;
             write_paragraph_inline(writer, paragraph)?;
@@ -420,6 +435,15 @@ fn write_paragraph_inline<W: Write>(writer: &mut W, paragraph: &Paragraph) -> st
         }
         Paragraph::CodeBlock { content, .. } => {
             write_spans_plain(writer, content)?;
+        }
+        Paragraph::Footnote { label, children } => {
+            let children = footnotes::children_with_label(label, children);
+            for (idx, child) in children.iter().enumerate() {
+                if idx > 0 {
+                    write!(writer, " ")?;
+                }
+                write_paragraph_inline(writer, child)?;
+            }
         }
         _ => {}
     }
@@ -452,6 +476,11 @@ fn write_indented_plain<W: Write>(
         Paragraph::Quote { .. } | Paragraph::Alert { .. } => {
             for child in paragraph.children_with_alert_title(metadata).iter() {
                 write_indented_plain(writer, child, indent, metadata)?;
+            }
+        }
+        Paragraph::Footnote { label, children } => {
+            for child in footnotes::children_with_label(label, children) {
+                write_indented_plain(writer, &child, indent, metadata)?;
             }
         }
         Paragraph::UnorderedList { entries } | Paragraph::OrderedList { entries } => {
@@ -545,6 +574,9 @@ fn write_spans_plain<W: Write>(writer: &mut W, spans: &[Span]) -> std::io::Resul
 }
 
 fn write_span_plain<W: Write>(writer: &mut W, span: &Span) -> std::io::Result<()> {
+    if footnotes::is_reference(span) {
+        return write!(writer, "[{}]", span.text);
+    }
     // Gemini doesn't support inline formatting, so we flatten everything
     if !span.text.is_empty() {
         writer.write_all(span.text.as_bytes())?;
@@ -574,6 +606,10 @@ fn collect_plain_text_from_spans(spans: &[Span]) -> String {
 }
 
 fn collect_plain_text(span: &Span, buffer: &mut String) {
+    if footnotes::is_reference(span) {
+        buffer.push_str(&format!("[{}]", span.text));
+        return;
+    }
     if !span.text.is_empty() {
         buffer.push_str(&span.text);
     }

@@ -9,6 +9,7 @@
 //! No other files are ever read: an `include::` directive becomes a link to the
 //! file it names.
 
+mod footnotes;
 mod lines;
 mod splice;
 mod writer;
@@ -16,6 +17,7 @@ mod writer;
 pub use splice::write_spliced;
 pub use writer::write;
 
+use crate::footnotes::children_with_label;
 use crate::metadata::{Metadata, Value};
 use crate::source::{
     Inner, SourceBlock, SourceCell, SourceDefinition, SourceDocument, SourceItem, SourceRow,
@@ -105,9 +107,11 @@ fn build_document(source: &str) -> (Document, usize, Vec<SourceBlock>) {
         .map_or(source.len(), |block| block.range.start);
     let content_start = lines::end_of_header(source, content_start, first_block);
     let metadata = lines.metadata.clone();
+    let mut paragraphs = output.paragraphs;
+    footnotes::extract(&mut paragraphs);
     let document = Document {
         metadata: (!metadata.is_empty()).then_some(metadata),
-        paragraphs: output.paragraphs,
+        paragraphs,
     };
     (document, content_start, output.blocks)
 }
@@ -920,6 +924,12 @@ fn flatten_paragraphs(
                     push_line(spans);
                 }
             }
+            Paragraph::Footnote { label, children } => {
+                let children = children_with_label(&label, &children);
+                let mut spans = Vec::new();
+                flatten_paragraphs(children, metadata, &mut spans);
+                push_line(spans);
+            }
             Paragraph::HorizontalRule => {}
         }
     }
@@ -1196,16 +1206,20 @@ impl InlineConverter {
     }
 
     fn convert_footnote(&mut self, footnote: &Footnote<'_>, source: &str) {
-        let number = footnote.number.as_ref().map(|number| number.as_ref());
         let children = self.convert_children(&footnote.children);
-        let mut spans = vec![Span::new_text(format!("[{}", number.unwrap_or("?")))];
-        if !footnote.is_reference && !children.is_empty() {
-            spans.push(Span::new_text(": "));
-            spans.extend(children);
+        if footnote.number.is_none() || (footnote.is_reference && footnote.id.is_none()) {
+            // There is no such footnote.
+            let span = Span::new_text("").with_children(vec![Span::new_text("[?]")]);
+            self.spans.push(keep_source(span, source));
+            return;
         }
-        spans.push(Span::new_text("]"));
-        let span = Span::new_text("").with_children(spans);
-        self.spans.push(keep_source(span, source));
+        let id = footnote.id.as_ref().map(|id| id.as_ref());
+        let mut span = Span::new_footnote("").with_children(children);
+        span.link_target = id.map(str::to_string);
+        if !footnote.is_reference && span.children.is_empty() {
+            span.children.push(Span::new_text(""));
+        }
+        self.spans.push(span);
     }
 }
 

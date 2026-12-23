@@ -9,6 +9,7 @@ use super::{
     inside_unknown_elements, is_block_level, is_empty_list, list_entry_has_meaningful_content,
     lowercase_name, paragraph_has_meaningful_content,
 };
+use crate::footnotes::visit_spans_mut;
 use crate::ftml::writer::language_class;
 use crate::ftml::Writer;
 use crate::source::{
@@ -254,8 +255,13 @@ fn splice_block(
 ) -> io::Result<String> {
     let content = block.content.clone();
     let has_no_blocks = !matches!(&block.inner, Inner::Blocks(blocks) if !blocks.is_empty());
-    if old.alert() != new.alert() || (old.alert().is_some() && has_no_blocks) {
-        // The type of an alert is in its tag and in its title.
+    let has_label = old.alert().is_some() || old.footnote_label().is_some();
+    if old.alert() != new.alert()
+        || old.footnote_label() != new.footnote_label()
+        || (has_label && has_no_blocks)
+    {
+        // The type of an alert is in its tag and in its title. The same goes for the
+        // label of a footnote.
         return render(new, indent, MAX_WIDTH, line_break(source));
     }
     let text = match (&block.inner, old, new) {
@@ -263,6 +269,11 @@ fn splice_block(
             Inner::Blocks(blocks),
             Paragraph::Quote { children: old } | Paragraph::Alert { children: old, .. },
             Paragraph::Quote { children: new } | Paragraph::Alert { children: new, .. },
+        )
+        | (
+            Inner::Blocks(blocks),
+            Paragraph::Footnote { children: old, .. },
+            Paragraph::Footnote { children: new, .. },
         ) if !blocks.is_empty() => splice_blocks(source, content.clone(), blocks, old, new)?,
         (
             Inner::Items(items),
@@ -391,8 +402,10 @@ fn render(
     line_break: &str,
 ) -> io::Result<String> {
     let mut document = Document::new().with_paragraphs(vec![paragraph.clone()]);
-    each_raw_source(&mut document.paragraphs, &mut |source| {
-        *source = source.replace('\n', PROTECTED_LINE_BREAK);
+    visit_spans_mut(&mut document.paragraphs, &mut |span| {
+        if let Some(raw) = &mut span.raw {
+            raw.text = raw.text.replace('\n', PROTECTED_LINE_BREAK);
+        }
     });
     let writer = Writer::new_html().with_max_width(width.saturating_sub(indent.len()));
     let text = writer.write_to_string(&document)?;
@@ -415,57 +428,6 @@ fn render(
 /// Stands in for a line break in raw source, which must not be indented. This is from
 /// a private use area of Unicode.
 const PROTECTED_LINE_BREAK: &str = "\u{10FF0A}";
-
-fn each_raw_source(paragraphs: &mut [Paragraph], f: &mut dyn FnMut(&mut String)) {
-    fn in_spans(spans: &mut [Span], f: &mut dyn FnMut(&mut String)) {
-        for span in spans {
-            if let Some(raw) = &mut span.raw {
-                f(&mut raw.text);
-            }
-            in_spans(&mut span.children, f);
-        }
-    }
-    fn in_items(items: &mut [ChecklistItem], f: &mut dyn FnMut(&mut String)) {
-        for item in items {
-            in_spans(&mut item.content, f);
-            in_items(&mut item.children, f);
-        }
-    }
-
-    for paragraph in paragraphs {
-        match paragraph {
-            Paragraph::Text { content }
-            | Paragraph::Header1 { content }
-            | Paragraph::Header2 { content }
-            | Paragraph::Header3 { content }
-            | Paragraph::Header4 { content }
-            | Paragraph::Header5 { content }
-            | Paragraph::Header6 { content }
-            | Paragraph::CodeBlock { content, .. } => in_spans(content, f),
-            Paragraph::Quote { children } | Paragraph::Alert { children, .. } => {
-                each_raw_source(children, f)
-            }
-            Paragraph::OrderedList { entries } | Paragraph::UnorderedList { entries } => {
-                entries
-                    .iter_mut()
-                    .for_each(|entry| each_raw_source(entry, f));
-            }
-            Paragraph::Checklist { items } => in_items(items, f),
-            Paragraph::Table { rows } => {
-                for cell in rows.iter_mut().flat_map(|row| &mut row.cells) {
-                    in_spans(&mut cell.content, f);
-                }
-            }
-            Paragraph::DefinitionList { items } => {
-                for item in items {
-                    item.terms.iter_mut().for_each(|term| in_spans(term, f));
-                    each_raw_source(&mut item.definition, f);
-                }
-            }
-            Paragraph::HorizontalRule => {}
-        }
-    }
-}
 
 /// An entry of any kind of list.
 trait Entry: PartialEq + Clone {

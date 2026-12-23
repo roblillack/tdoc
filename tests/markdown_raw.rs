@@ -61,7 +61,6 @@ fn inline_markup() {
         &["<!-- a  comment -->"],
         "Not  seen",
     );
-    check("Text[^1]\n\n[^1]: Note\n", &["[^1]"], "Text[^1]");
     // These have an equivalent.
     check("<mark>a</mark> <u>b</u>\n", &[], "a b");
 }
@@ -98,15 +97,6 @@ fn long_html_is_not_wrapped() {
     let source = format!("{}<!-- c --> {}\n", "word ".repeat(15), "word ".repeat(5));
     let document = parse(&source);
     assert_eq!(parse(&write(&document)), document);
-}
-
-#[test]
-fn footnotes() {
-    check("[^1]: A **note**.\n", &["[^1]: "], "[^1]: A note.");
-    let source = "[^long]: First.\n\n    Second.\n";
-    let document = parse(source);
-    assert_eq!(document.paragraphs.len(), 1);
-    assert_eq!(write(&document), source);
 }
 
 #[test]

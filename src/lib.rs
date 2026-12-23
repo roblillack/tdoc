@@ -23,6 +23,9 @@
 //! [README](https://github.com/roblillack/tdoc#definition-lists) for what each
 //! writer does.
 //!
+//! A footnote is a [`ParagraphType::Footnote`] node with a label, and spans with
+//! [`InlineStyle::Footnote`] refer to it.
+//!
 //! Most applications start by building a [`Document`] manually or converting
 //! some source text via one of the format modules, manipulate or inspect the
 //! tree, and finally render it with [`ftml::Writer`], [`html::Writer`], or
@@ -52,6 +55,7 @@ mod macros;
 #[cfg(feature = "asciidoc")]
 pub mod asciidoc;
 pub mod document;
+mod footnotes;
 pub mod formatter;
 pub mod ftml;
 pub mod gemini;
