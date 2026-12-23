@@ -115,3 +115,37 @@ fn html_import_snapshots() {
         }
     });
 }
+
+#[test]
+fn checked_boxes_are_read_however_they_are_written() {
+    for (attributes, expected) in [
+        ("type=\"checkbox\"", false),
+        ("type=\"checkbox\" /", false),
+        ("type=\"checkbox\" checked", true),
+        ("type=\"checkbox\" checked /", true),
+        ("type=\"checkbox\" checked/", true),
+        ("type=\"checkbox\" checked=\"\" disabled=\"\"", true),
+        ("type=\"checkbox\" disabled checked", true),
+        ("checked disabled type=\"checkbox\"", true),
+    ] {
+        let source = format!("<ul><li><input {attributes}> Task</li></ul>");
+        let document = html::parse(source.as_bytes()).expect("failed to parse HTML");
+        let [tdoc::Paragraph::Checklist { items }] = &document.paragraphs[..] else {
+            panic!("not a checklist: {source}");
+        };
+        assert_eq!(items[0].checked, expected, "{source}");
+    }
+}
+
+#[test]
+fn checked_boxes_survive_writing_and_reading() {
+    let document = markdown::parse("- [x] Done\n- [ ] Open\n".as_bytes()).unwrap();
+    let mut output = Vec::new();
+    html::write(&mut output, &document).expect("failed to write HTML");
+    let document = html::parse(&output[..]).expect("failed to parse HTML");
+    let [tdoc::Paragraph::Checklist { items }] = &document.paragraphs[..] else {
+        panic!("not a checklist");
+    };
+    assert!(items[0].checked);
+    assert!(!items[1].checked);
+}

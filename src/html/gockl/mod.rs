@@ -464,20 +464,17 @@ impl<'a> AttributeTokenizer<'a> {
         }
     }
 
-    fn shift_until(&mut self, next: &str) -> String {
-        if self.position >= self.bytes.len() {
-            return String::new();
-        }
-
-        if let Some(pos) = find_subslice(self.bytes, self.position + 1, next.as_bytes()) {
-            let start = self.position;
-            self.position = pos;
-            return slice_to_string(self.bytes, start, pos);
-        }
-
+    fn shift_name(&mut self) -> String {
         let start = self.position;
-        self.position = self.bytes.len();
-        slice_to_string(self.bytes, start, self.bytes.len())
+        // A name can start with an equals sign, but not contain one.
+        self.position += 1;
+        while let Some(ch) = self.bytes.get(self.position) {
+            if SPACE_CHARS.as_bytes().contains(ch) || b"=/".contains(ch) {
+                break;
+            }
+            self.position += 1;
+        }
+        slice_to_string(self.bytes, start, self.position)
     }
 
     fn shift_until_space(&mut self) -> String {
@@ -548,27 +545,25 @@ impl<'a> AttributeTokenizer<'a> {
 
     fn next_attribute(&mut self) -> Option<Attribute> {
         let _ = self.eat_space();
+        while self.bytes.get(self.position) == Some(&b'/') {
+            self.position += 1;
+            let _ = self.eat_space();
+        }
         if self.position >= self.input.len() {
             return None;
         }
 
-        let key = self.shift_until("=");
-        if self.position < self.input.len() {
-            self.position += 1;
-        }
+        let name = self.shift_name();
         let _ = self.eat_space();
-
-        if self.position >= self.input.len() {
-            return Some(Attribute {
-                name: key,
-                content: String::new(),
-            });
-        }
-
-        Some(Attribute {
-            name: key,
-            content: self.shift_value(),
-        })
+        // Attributes like `checked` have no value.
+        let content = if self.bytes.get(self.position) == Some(&b'=') {
+            self.position += 1;
+            let _ = self.eat_space();
+            self.shift_value()
+        } else {
+            String::new()
+        };
+        Some(Attribute { name, content })
     }
 }
 
@@ -848,6 +843,35 @@ mod tests {
         for (actual, expected) in result.iter().zip(expected.iter()) {
             assert_eq!(actual, expected, "attribute mismatch");
         }
+    }
+
+    #[test]
+    fn attributes_without_a_value() {
+        let attribute = |name: &str, content: &str| Attribute {
+            name: name.into(),
+            content: content.into(),
+        };
+        let checked = [attribute("type", "checkbox"), attribute("checked", "")];
+        for tag in [
+            r#"<input type="checkbox" checked />"#,
+            r#"<input type="checkbox" checked/>"#,
+            "<input type = checkbox\n checked\n/>",
+        ] {
+            assert_eq!(EmptyElementToken::new(tag).attributes(), checked, "{tag}");
+        }
+
+        let tag = StartElementToken::new(r#"<input disabled checked type="checkbox" / x=a/b>"#);
+        assert_eq!(
+            tag.attributes(),
+            [
+                attribute("disabled", ""),
+                attribute("checked", ""),
+                attribute("type", "checkbox"),
+                attribute("x", "a/b"),
+            ]
+        );
+        assert_eq!(tag.attribute("checked"), Some(String::new()));
+        assert_eq!(tag.attribute("type"), Some("checkbox".into()));
     }
 
     #[test]
