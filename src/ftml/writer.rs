@@ -2,6 +2,7 @@
 //!
 //! For HTML output that preserves table structure, see [`crate::html::write`].
 
+use crate::footnotes::{self, Footnotes};
 use crate::metadata::Metadata;
 use crate::{
     AlertKind, ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, ParagraphType,
@@ -9,7 +10,7 @@ use crate::{
 };
 use regex::Regex;
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 
 /// Emits FTML markup from a [`Document`] tree.
@@ -116,8 +117,26 @@ impl Writer {
 
     /// Writes the document to any [`Write`] implementor.
     pub fn write<W: Write>(&self, writer: &mut W, document: &Document) -> io::Result<()> {
+        let mut paragraphs = Cow::Borrowed(document.paragraphs.as_slice());
+        if self.emit_tables && footnotes::has_footnotes(&paragraphs) {
+            let footnotes = Footnotes::take_from(&mut paragraphs.to_vec());
+            let mut keys = HashSet::new();
+            footnotes::visit_spans_mut(paragraphs.to_mut(), &mut |span| {
+                if !footnotes::is_reference(span) {
+                    return;
+                }
+                // Other than in labels, case matters in IDs, and each can only be there once.
+                let key = footnotes::key(&span.text);
+                if let Some(label) = footnotes.label(&key) {
+                    span.text = label.to_string();
+                }
+                if !keys.insert(key) {
+                    span.link_target = Some(REPEATED_REFERENCE.to_string());
+                }
+            });
+        }
         let mut first = true;
-        for paragraph in &document.paragraphs {
+        for paragraph in paragraphs.iter() {
             if self.should_skip(paragraph) {
                 continue;
             }
@@ -177,6 +196,10 @@ impl Writer {
                 return writeln!(writer, "<hr />");
             }
             return Ok(());
+        }
+
+        if let Paragraph::Footnote { label, children } = paragraph {
+            return self.write_footnote(writer, metadata, label, children, level);
         }
 
         if paragraph_type.is_leaf() {
@@ -246,6 +269,67 @@ impl Writer {
             self.write_indent(writer, level)?;
             writeln!(writer, "</{}>", tag)
         }
+    }
+
+    /// Writes a footnote. FTML has none, so it becomes paragraphs there.
+    fn write_footnote<W: Write>(
+        &self,
+        writer: &mut W,
+        metadata: Option<&Metadata>,
+        label: &str,
+        children: &[Paragraph],
+        level: usize,
+    ) -> io::Result<()> {
+        let mut first = true;
+        let mut write_children = |writer: &mut W, children: &[Paragraph], level| {
+            for child in children {
+                if self.should_skip(child) {
+                    continue;
+                }
+                if !std::mem::take(&mut first) {
+                    writeln!(writer)?;
+                }
+                self.write_paragraph(writer, metadata, child, level)?;
+            }
+            io::Result::Ok(())
+        };
+        if !self.emit_tables {
+            let children = footnotes::children_with_label(label, children);
+            return write_children(writer, &children, level);
+        }
+
+        let id = self.encode_attribute(&footnote_id(label));
+        let text = self.encode_pre_text(label);
+        self.write_indent(writer, level)?;
+        writeln!(
+            writer,
+            "<aside class=\"{FOOTNOTE_CLASS}\" id=\"{FOOTNOTE_ID}{id}\" role=\"doc-footnote\">"
+        )?;
+        self.write_indent(writer, level + 1)?;
+        writeln!(
+            writer,
+            "<p class=\"{FOOTNOTE_LABEL_CLASS}\"><a href=\"#fnref-{id}\">{text}</a></p>"
+        )?;
+        write_children(writer, children, level + 1)?;
+        self.write_indent(writer, level)?;
+        writeln!(writer, "</aside>")
+    }
+
+    fn render_footnote_reference(&self, span: &Span) -> String {
+        let label = &span.text;
+        let text = self.encode_pre_text(label);
+        if !self.emit_tables {
+            return format!("[{text}]");
+        }
+        let id = self.encode_attribute(&footnote_id(label));
+        // This is where the label of the footnote leads to.
+        let own_id = match span.link_target.as_deref() {
+            Some(REPEATED_REFERENCE) => String::new(),
+            _ => format!(" id=\"fnref-{id}\""),
+        };
+        format!(
+            "<sup><a class=\"{FOOTNOTE_REFERENCE_CLASS}\" href=\"#{FOOTNOTE_ID}{id}\"{own_id}>{text}</a></sup>"
+        )
     }
 
     fn write_code_block_paragraph<W: Write>(
@@ -629,6 +713,9 @@ impl Writer {
         if span.style == InlineStyle::Link {
             return self.render_link_simple(span, first, last);
         }
+        if footnotes::is_reference(span) {
+            return self.render_footnote_reference(span);
+        }
 
         let mut result = String::new();
 
@@ -741,6 +828,9 @@ impl Writer {
         }
         if span.style == InlineStyle::Link {
             return self.write_link_span(writer, span, level, first, last);
+        }
+        if footnotes::is_reference(span) {
+            return writer.write_all(self.render_footnote_reference(span).as_bytes());
         }
 
         if let Some(tag) = self.style_tags.get(&span.style) {
@@ -949,6 +1039,28 @@ pub fn write<W: Write>(writer: &mut W, document: &Document) -> io::Result<()> {
 /// The classes of an alert in HTML, which are those that GitHub uses.
 pub(crate) const ALERT_CLASS: &str = "markdown-alert";
 pub(crate) const ALERT_TITLE_CLASS: &str = "markdown-alert-title";
+
+/// The classes of a footnote, of the label at its start, and of what refers to it.
+pub(crate) const FOOTNOTE_CLASS: &str = "footnote";
+pub(crate) const FOOTNOTE_LABEL_CLASS: &str = "footnote-label";
+pub(crate) const FOOTNOTE_REFERENCE_CLASS: &str = "footnote-ref";
+/// What the ID of a footnote starts with. The rest is its [`footnote_id`].
+pub(crate) const FOOTNOTE_ID: &str = "fn-";
+
+/// The target of a reference that isn't the first one with its label.
+const REPEATED_REFERENCE: &str = "repeated";
+
+/// The label of a footnote as a part of an ID, which can't contain whitespace.
+fn footnote_id(label: &str) -> String {
+    label
+        .replace('%', "%25")
+        .replace(char::is_whitespace, "%20")
+}
+
+/// Undoes [`footnote_id`].
+pub(crate) fn footnote_label(id: &str) -> String {
+    id.replace("%20", " ").replace("%25", "%")
+}
 
 /// The class that tells what kind of alert something is.
 pub(crate) fn alert_class(alert: &AlertKind) -> String {

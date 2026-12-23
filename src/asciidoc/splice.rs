@@ -4,6 +4,7 @@
 //! indentation. Where a block ends up decides what those have to look like, which is
 //! what the [`Context`] is for.
 
+use super::footnotes;
 use super::lines::{condition_depth, is_comment, is_directive, line_around};
 use super::writer::{
     code_lines, guard_line, is_list, list_depth, needs_open_block, render_attached_text,
@@ -56,7 +57,14 @@ pub fn write_spliced<W: Write>(
     document: &Document,
 ) -> io::Result<()> {
     let source = original.source();
-    let old = original.document();
+    // Paragraphs contain their footnotes in the source. That way, those that have to be
+    // written anew because of an edited footnote differ, too.
+    let with_footnotes = |document: &Document| Document {
+        metadata: document.metadata.clone(),
+        paragraphs: footnotes::insert(&document.paragraphs).into_owned(),
+    };
+    let old = &with_footnotes(original.document());
+    let document = &with_footnotes(document);
     if old.paragraphs.is_empty() && source.trim().is_empty() {
         return write(writer, document);
     }

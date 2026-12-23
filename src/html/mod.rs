@@ -8,7 +8,11 @@
 pub mod gockl;
 mod splice;
 
-use crate::ftml::writer::{ALERT_CLASS, ALERT_TITLE_CLASS};
+use crate::footnotes;
+use crate::ftml::writer::{
+    footnote_label, ALERT_CLASS, ALERT_TITLE_CLASS, FOOTNOTE_CLASS, FOOTNOTE_ID,
+    FOOTNOTE_LABEL_CLASS, FOOTNOTE_REFERENCE_CLASS,
+};
 use crate::ftml::Writer;
 use crate::source::{Inner, SourceBlock, SourceDocument, SourceItem};
 use crate::{
@@ -264,6 +268,14 @@ impl<'a> Parser<'a> {
                     return Ok(());
                 }
 
+                if tag == "aside" {
+                    if let Some(label) = read_footnote_label(&start) {
+                        let footnote = self.down(ParagraphType::Footnote)?;
+                        footnote.borrow_mut().footnote_label = label;
+                        return Ok(());
+                    }
+                }
+
                 if let Some(para_type) = paragraph_type_for(&tag) {
                     return self.read_paragraph(para_type, Some(tag), None);
                 }
@@ -289,6 +301,17 @@ impl<'a> Parser<'a> {
 
                 if tag == "dl" {
                     return self.up(ParagraphType::DefinitionList);
+                }
+
+                if tag == "aside" {
+                    // Most of them are something else.
+                    let is_footnote = self.parent().is_some_and(|parent| {
+                        parent.borrow().paragraph_type == ParagraphType::Footnote
+                    });
+                    if is_footnote {
+                        return self.up(ParagraphType::Footnote);
+                    }
+                    return Ok(());
                 }
 
                 // `</dt>` and `</dd>` are consumed while their content is read;
@@ -604,13 +627,7 @@ impl<'a> Parser<'a> {
                         continue;
                     }
 
-                    let style = inline_style_for(&name).unwrap_or(InlineStyle::None);
-                    let link_target = if style == InlineStyle::Link {
-                        start.attribute("href")
-                    } else {
-                        None
-                    };
-                    let outcome = self.read_span(style, &name, link_target)?;
+                    let outcome = self.read_element(&start, &name)?;
                     if should_skip_link_span(&outcome.span, outcome.had_visible_text)
                         || should_skip_empty_styled_span(&outcome.span)
                     {
@@ -647,6 +664,34 @@ impl<'a> Parser<'a> {
                 _ => {}
             }
         }
+    }
+
+    /// Reads the rest of an inline element.
+    fn read_element(
+        &mut self,
+        start: &StartElementToken,
+        name: &str,
+    ) -> Result<SpanOutcome, HtmlError> {
+        let style = inline_style_for(name).unwrap_or(InlineStyle::None);
+        let link_target = if style == InlineStyle::Link {
+            start.attribute("href")
+        } else {
+            None
+        };
+        let footnote = link_target
+            .as_deref()
+            .filter(|_| has_class(start, FOOTNOTE_REFERENCE_CLASS))
+            .and_then(|target| target.strip_prefix('#')?.strip_prefix(FOOTNOTE_ID))
+            .map(|id| footnote_label(&decode_html(id.to_string())));
+        let mut outcome = self.read_span(style, name, link_target)?;
+        if let Some(label) = footnote {
+            outcome.span = Span::new_footnote(label);
+        } else if name == "sup"
+            && matches!(outcome.span.children.as_slice(), [span] if footnotes::is_reference(span))
+        {
+            outcome.span = outcome.span.children.remove(0);
+        }
+        Ok(outcome)
     }
 
     fn read_span(
@@ -712,13 +757,7 @@ impl<'a> Parser<'a> {
                         });
                     }
 
-                    let nested_style = inline_style_for(&name).unwrap_or(InlineStyle::None);
-                    let nested_link = if nested_style == InlineStyle::Link {
-                        start.attribute("href")
-                    } else {
-                        None
-                    };
-                    let outcome = self.read_span(nested_style, &name, nested_link)?;
+                    let outcome = self.read_element(&start, &name)?;
                     if should_skip_link_span(&outcome.span, outcome.had_visible_text)
                         || should_skip_empty_styled_span(&outcome.span)
                     {
@@ -1107,6 +1146,8 @@ impl<'a> Parser<'a> {
             current.range.end = self.token_range.end;
             if current_type == ParagraphType::Quote {
                 read_alert(self.source, &mut current);
+            } else if current_type == ParagraphType::Footnote {
+                remove_label(self.source, &mut current, FOOTNOTE_LABEL_CLASS);
             }
         }
         self.breadcrumbs.pop();
@@ -1332,6 +1373,8 @@ struct ParagraphBuilder {
     language: Option<String>,
     /// The kind of the alert, if it is one. Its type is that of a quote.
     alert: Option<AlertKind>,
+    /// The label of a footnote.
+    footnote_label: String,
     children: Vec<ParagraphNode>,
     content: Vec<Span>,
     entries: Vec<Vec<ParagraphNode>>,
@@ -1352,6 +1395,7 @@ impl ParagraphBuilder {
             paragraph_type,
             language: None,
             alert: None,
+            footnote_label: String::new(),
             children: Vec::new(),
             content: Vec::new(),
             entries: Vec::new(),
@@ -1508,7 +1552,7 @@ impl ParagraphBuilder {
             Paragraph::new_checklist().with_checklist_items(checklist_items)
         } else {
             match borrowed.paragraph_type {
-                ParagraphType::Quote | ParagraphType::Alert => {
+                ParagraphType::Quote | ParagraphType::Alert | ParagraphType::Footnote => {
                     block.inner = Inner::Blocks(child_blocks)
                 }
                 ParagraphType::OrderedList | ParagraphType::UnorderedList => {
@@ -1541,6 +1585,9 @@ impl ParagraphBuilder {
                     .with_content(borrowed.content.clone()),
                 ParagraphType::Quote | ParagraphType::Alert => {
                     Paragraph::quote_or_alert(borrowed.alert.clone(), children)
+                }
+                ParagraphType::Footnote => {
+                    Paragraph::new_footnote(borrowed.footnote_label.clone()).with_children(children)
                 }
                 ParagraphType::OrderedList => Paragraph::new_ordered_list().with_entries(entries),
                 ParagraphType::UnorderedList => {
@@ -1887,7 +1934,7 @@ fn paragraph_has_meaningful_content(paragraph: &Paragraph) -> bool {
             content.iter().any(|span| !span.is_content_empty())
         }
         Paragraph::Quote { children } => children.iter().any(paragraph_has_meaningful_content),
-        Paragraph::Alert { .. } => true,
+        Paragraph::Alert { .. } | Paragraph::Footnote { .. } => true,
         Paragraph::OrderedList { entries } | Paragraph::UnorderedList { entries } => entries
             .iter()
             .any(|nested| list_entry_has_meaningful_content(nested)),
@@ -2136,18 +2183,39 @@ fn read_alert(source: &str, quote: &mut ParagraphBuilder) {
         .iter()
         .filter_map(|class| class.strip_prefix(ALERT_CLASS)?.strip_prefix('-'))
         .find_map(AlertKind::from_name);
-    let title = quote
+    if quote.alert.is_some() {
+        remove_label(source, quote, ALERT_TITLE_CLASS);
+    }
+}
+
+/// Removes the first paragraph of a container if it has the given class. It only
+/// repeats what is known already.
+fn remove_label(source: &str, container: &mut ParagraphBuilder, class: &str) {
+    let label = container
         .children
         .first()
         .map(|child| child.borrow().range.clone());
-    if let (Some(_), Some(title)) = (&quote.alert, title) {
-        if source[title.clone()].starts_with('<')
-            && self::classes(&source[title.clone()]).contains(&ALERT_TITLE_CLASS)
-        {
-            quote.children.remove(0);
-            quote.content_range.start = title.end;
+    if let Some(label) = label {
+        let label_source = &source[label.clone()];
+        if label_source.starts_with('<') && classes(label_source).contains(&class) {
+            container.children.remove(0);
+            container.content_range.start = label.end;
         }
     }
+}
+
+/// The label of a footnote as they are written by [`write`], or `None` if the element
+/// is something else.
+fn read_footnote_label(start: &StartElementToken) -> Option<String> {
+    let id = start.attribute("id")?;
+    let id = decode_html(id.strip_prefix(FOOTNOTE_ID)?.to_string());
+    (has_class(start, FOOTNOTE_CLASS) && !id.is_empty()).then(|| footnote_label(&id))
+}
+
+fn has_class(start: &StartElementToken, class: &str) -> bool {
+    start
+        .attribute("class")
+        .is_some_and(|classes| classes.split_whitespace().any(|name| name == class))
 }
 
 /// The classes in the tag at the start of `source`.
@@ -2410,6 +2478,11 @@ blockquote {
 }
 blockquote > :first-child { margin-top: 0; }
 blockquote > :last-child { margin-bottom: 0; }
+
+.footnote { position: relative; margin-bottom: 8px; padding-left: 2.5em; font-size: 0.9em; }
+.footnote > :last-child { margin-bottom: 0; }
+.footnote-label { position: absolute; left: 0; margin: 0; }
+sup { line-height: 0; }
 
 .markdown-alert { color: inherit; border-left-color: var(--alert); }
 .markdown-alert-title { font-weight: 600; color: var(--alert); }

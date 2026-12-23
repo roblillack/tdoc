@@ -1,5 +1,6 @@
 //! Writing AsciiDoc.
 
+use super::footnotes;
 use super::is_block_macro;
 use super::lines::is_directive;
 use crate::inline::merge_adjacent_spans;
@@ -39,7 +40,8 @@ use std::io::Write;
 /// ```
 pub fn write<W: Write>(writer: &mut W, document: &Document) -> std::io::Result<()> {
     let mut output = String::new();
-    let mut paragraphs = document.paragraphs.as_slice();
+    let paragraphs = footnotes::insert(&document.paragraphs);
+    let mut paragraphs = paragraphs.as_ref();
 
     if let Some((Paragraph::Header1 { content }, rest)) = paragraphs.split_first() {
         output.push_str(&format!("= {}\n", render_line(content)));
@@ -204,6 +206,8 @@ pub(super) fn write_block(output: &mut String, paragraph: &Paragraph, context: C
         }
         Paragraph::Table { rows } => write_table(output, rows),
         Paragraph::HorizontalRule => output.push_str("'''\n"),
+        // They are where they are referred to. See `footnotes::insert`.
+        Paragraph::Footnote { .. } => {}
     }
 }
 
@@ -495,6 +499,7 @@ pub(super) fn guard_line(line: &str) -> String {
 /// Whether there's anything in a span, including links that only have a target.
 fn is_visible(span: &Span) -> bool {
     !span.text.is_empty()
+        || span.style == InlineStyle::Footnote
         || (span.style == InlineStyle::Link
             && span.link_target.as_ref().is_some_and(|t| !t.is_empty()))
         || span.children.iter().any(is_visible)
@@ -535,7 +540,7 @@ fn mark_of(style: InlineStyle) -> Option<char> {
         InlineStyle::Italic => Some('_'),
         InlineStyle::Code => Some('`'),
         InlineStyle::Highlight | InlineStyle::Underline | InlineStyle::Strike => Some('#'),
-        InlineStyle::None | InlineStyle::Link => None,
+        InlineStyle::None | InlineStyle::Link | InlineStyle::Footnote => None,
     }
 }
 
@@ -594,6 +599,8 @@ struct Renderer {
     /// How the innermost `#` around the current position has been written.
     hash: Hash,
     in_link: bool,
+    /// Links are replaced before footnotes, so only brackets in plain text are a problem.
+    in_footnote: bool,
     single_line: bool,
 }
 
@@ -620,6 +627,7 @@ impl Renderer {
             active: Vec::new(),
             hash: Hash::None,
             in_link: false,
+            in_footnote: false,
             single_line,
         };
         renderer.spans(&spans, None);
@@ -652,6 +660,7 @@ impl Renderer {
         collect_text(span, &mut text);
         match span.style {
             InlineStyle::Link if !self.in_link && span.link_target.is_some() => Some('l'),
+            InlineStyle::Footnote => Some('f'),
             _ if !is_visible(span) => None,
             InlineStyle::Underline | InlineStyle::Strike => Some('['),
             style => match mark_of(style) {
@@ -673,6 +682,7 @@ impl Renderer {
         }
         match span.style {
             InlineStyle::Link => self.link(span, next),
+            InlineStyle::Footnote => self.footnote(span, next),
             InlineStyle::Code if self.active.contains(&InlineStyle::Code) => {
                 self.content(span, next)
             }
@@ -876,6 +886,22 @@ impl Renderer {
         self.separate_brackets(next);
     }
 
+    /// Writes a footnote that [`footnotes::insert`] has put here.
+    fn footnote(&mut self, span: &Span, next: Option<char>) {
+        let id = span.link_target.as_deref().unwrap_or_default();
+        self.output.push_str(&format!("footnote:{id}["));
+        let start = self.output.len();
+        self.in_footnote = true;
+        self.spans(&span.children, Some(']'));
+        self.in_footnote = false;
+        if !span.children.is_empty() && self.output.len() == start {
+            // Attributes such as `{empty}` are gone when the brackets are looked at.
+            self.output.push_str("&#8203;");
+        }
+        self.output.push(']');
+        self.separate_brackets(next);
+    }
+
     /// Something in brackets right before a mark would be its attributes.
     fn separate_brackets(&mut self, next: Option<char>) {
         if self.output.ends_with(']') && next.is_some_and(|ch| MARKS.contains(&ch)) {
@@ -892,7 +918,9 @@ impl Renderer {
         for (idx, &ch) in chars.iter().enumerate() {
             if ch == '\n' {
                 self.line_break(&chars, idx, next);
-            } else if self.needs_escape(&chars, idx, next) {
+            } else if (ch == ']' && self.in_footnote && !self.in_link)
+                || self.needs_escape(&chars, idx, next)
+            {
                 self.push_entity(ch);
             } else {
                 self.output.push(ch);

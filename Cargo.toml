@@ -76,6 +76,10 @@ name = "definition_lists"
 required-features = ["markdown"]
 
 [[test]]
+name = "footnotes"
+required-features = ["markdown", "asciidoc"]
+
+[[test]]
 name = "html_import"
 required-features = ["markdown"]
 

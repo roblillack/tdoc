@@ -75,9 +75,9 @@ fn normalize(paragraphs: &mut [Paragraph]) {
             Paragraph::OrderedList { entries } | Paragraph::UnorderedList { entries } => {
                 entries.iter_mut().for_each(|entry| normalize(entry))
             }
-            Paragraph::Quote { children } | Paragraph::Alert { children, .. } => {
-                normalize(children)
-            }
+            Paragraph::Quote { children }
+            | Paragraph::Alert { children, .. }
+            | Paragraph::Footnote { children, .. } => normalize(children),
             Paragraph::Checklist { items } => normalize_checklist(items),
             Paragraph::Table { rows } => rows
                 .iter_mut()
@@ -437,7 +437,6 @@ fn maps_elements_to_the_document_model() {
             "image::a.png[Alt]\n\nimage:b.png[]",
             "<p><a href=\"a.png\">Alt</a></p><p><a href=\"b.png\">b</a></p>",
         ),
-        ("a footnote:[Note].", "<p>a [1: Note].</p>"),
         ("++++\n<p>a <b>b</b></p>\n++++", "<p>a <b>b</b></p>"),
         (
             "----\na // <1>\n----\n<1> One",

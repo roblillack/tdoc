@@ -21,6 +21,9 @@ pub enum InlineStyle {
     Link,
     /// Inline code.
     Code,
+    /// A reference to a footnote. The text is the label of the
+    /// [`Paragraph::Footnote`](crate::Paragraph::Footnote) it refers to.
+    Footnote,
 }
 
 impl fmt::Display for InlineStyle {
@@ -34,6 +37,7 @@ impl fmt::Display for InlineStyle {
             InlineStyle::Highlight => "highlight",
             InlineStyle::Link => "link",
             InlineStyle::Code => "code",
+            InlineStyle::Footnote => "footnote",
         };
         write!(f, "{}", s)
     }
@@ -115,6 +119,19 @@ impl Span {
             children: Vec::new(),
             raw: None,
         }
+    }
+
+    /// Creates a reference to the footnote with the given label.
+    ///
+    /// ```
+    /// use tdoc::{InlineStyle, Span};
+    ///
+    /// let reference = Span::new_footnote("1");
+    /// assert_eq!(reference.style, InlineStyle::Footnote);
+    /// assert_eq!(reference.text, "1");
+    /// ```
+    pub fn new_footnote(label: impl Into<String>) -> Self {
+        Self::new_styled(InlineStyle::Footnote).with_text(label)
     }
 
     /// Replaces the child spans, returning the updated span.

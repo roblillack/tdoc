@@ -67,7 +67,7 @@ input — it isn't available for stdin or URLs.
 tdoc provides a comprehensive toolkit for working with text documents in Rust:
 
 - **Read and Write**: Parse documents from files, URLs, or streams, and write them back with proper formatting
-- **Terminal Rendering**: Render documents to terminal screens with full support for ASCII/ANSI formatting, including **bold**, _italic_, <u>underline</u>, <del>strikethrough</del>, <mark>highlight</mark>, `code`, [clickable links](https://github.com/roblillack/tdoc), tables, checklists, alerts, and all supported paragraph types
+- **Terminal Rendering**: Render documents to terminal screens with full support for ASCII/ANSI formatting, including **bold**, _italic_, <u>underline</u>, <del>strikethrough</del>, <mark>highlight</mark>, `code`, [clickable links](https://github.com/roblillack/tdoc), tables, checklists, alerts, footnotes, and all supported paragraph types
 - **Format Conversion**: Convert between formats with a shared document model:
   - **Markdown**: Import and export Markdown documents with full round-trip support
   - **AsciiDoc**: Import and export AsciiDoc documents (see [below](#asciidoc) for what is lost)
@@ -100,7 +100,7 @@ For the full FTML specification, see the [original repository](https://github.co
 AsciiDoc knows far more than tdoc's document model does. What has no equivalent is
 mapped to whatever comes closest: sidebars and examples become quotes, and block titles
 become bold paragraphs. Admonitions become [alerts](#alerts).
-Inline markup such as images, footnotes, and index terms is kept as it is when writing
+Inline markup such as images and index terms is kept as it is when writing
 AsciiDoc again. The attributes in the header of a document become its metadata, just like
 the YAML front matter in Markdown.
 
@@ -133,6 +133,7 @@ Whatever format you read, tdoc parses it into the same document tree, a hierarch
 - **Tables** (`<table>`), with the alignment of the columns in Markdown
 - **Horizontal rules** (HTML `<hr>`, Markdown `---`)
 - **Definition lists** (HTML `<dl>`, Markdown `Term`/`: definition`)
+- **Footnotes** (Markdown `[^1]: Text`, AsciiDoc `footnote:[Text]`)
 
 ### Horizontal Rules
 
@@ -170,6 +171,41 @@ the kind. Use `FormattingStyle::alert_prefixes` to change it. Without colors
 
 The titles can be changed like in AsciiDoc, by setting `note-caption` and the like in the
 metadata.
+
+### Footnotes
+
+A footnote is a paragraph with a label that contains other paragraphs. What refers to it
+is a span with the style `InlineStyle::Footnote`, whose text is the label:
+
+```markdown
+Some text[^1] and [a link](https://example.com).
+
+[^1]: A footnote.
+
+    It can have several paragraphs.
+```
+
+In the terminal, footnotes are listed at the end of each section, together with the
+targets of the links. They share the same numbers, whatever their labels are:
+
+```text
+Some text¹ and a link².
+
+¹ A footnote.
+
+  It can have several paragraphs.
+² https://example.com
+```
+
+`FormattingStyle::link_footnotes` only turns off the link targets. Footnotes that nothing
+refers to are at the end of the document.
+
+AsciiDoc has the text of a footnote where it is first referred to. Reading it puts all
+footnotes at the end of the document, and writing it moves them back, where they become
+a single line. Those that nothing refers to are left out. In HTML, footnotes are
+`<aside class="footnote">` elements, which are also recognized when reading HTML; the
+footnotes that other programs write are read as links and lists. FTML and Gemtext have no
+footnotes, so they are paragraphs that start with the label in brackets there.
 
 ### Definition Lists
 
@@ -253,6 +289,7 @@ Text spans can have optional styles:
 - **Highlight** (`<mark>`)
 - **Code** (`<code>`)
 - **Links** (`<a href="...">`)
+- **References to [footnotes](#footnotes)** (Markdown `[^1]`)
 
 ### Hyperlink Rendering
 

@@ -1,5 +1,6 @@
 //! Render documents to formatted plain text suitable for terminals or logs.
 
+use crate::footnotes::{self, Footnotes};
 use crate::metadata::Metadata;
 use crate::{
     AlertKind, ChecklistItem, DefinitionItem, Document, InlineStyle, Paragraph, ParagraphType,
@@ -8,10 +9,11 @@ use crate::{
 use once_cell::sync::Lazy;
 use regex::Regex;
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+const SUPERSCRIPTS: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
 const DEFAULT_WRAP_WIDTH: usize = 72;
 const DEFAULT_QUOTE_PREFIX: &str = "| ";
 const DEFAULT_UNORDERED_LIST_ITEM_PREFIX: &str = " • ";
@@ -86,7 +88,7 @@ impl StyleTags {
     }
 }
 
-/// Controls how inline link references are rendered when links need textual markers.
+/// Controls how the numbers of link targets and footnotes are rendered.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LinkIndexFormat {
     /// Render inline link markers as superscript-style Arabic numerals.
@@ -166,7 +168,8 @@ pub struct FormattingStyle {
     pub enable_osc8_hyperlinks: bool,
     /// Selects the text marker style used for numbering links when hyperlinks require an inline index.
     pub link_index_format: LinkIndexFormat,
-    /// When true, numbered link references are emitted after each section.
+    /// When true, numbered link references are emitted after each section. Footnotes are
+    /// always there, and share the numbers with the links.
     pub link_footnotes: bool,
     /// Glyphs used to draw table borders.
     pub table_borders: TableBorders,
@@ -250,18 +253,49 @@ impl FormattingStyle {
 pub struct Formatter<W: Write> {
     pub style: FormattingStyle,
     writer: W,
-    pending_links: Vec<LinkReference>,
-    link_indices: HashMap<String, usize>,
-    next_link_index: usize,
+    references: References,
+    /// Those of the document that is being written.
+    footnotes: Footnotes,
     next_hyperlink_id: usize,
     /// That of the document that is being written.
     metadata: Option<Metadata>,
 }
 
-#[derive(Clone, Debug)]
-struct LinkReference {
-    index: usize,
-    target: String,
+/// What a number in the text stands for.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Reference {
+    /// The target of a link.
+    Link(String),
+    /// The key of a footnote.
+    Footnote(String),
+}
+
+/// The link targets and footnotes that are listed at the end of a section.
+#[derive(Debug, Default)]
+struct References {
+    /// Those of the current section. The first one has the number 1.
+    pending: Vec<Reference>,
+    indices: HashMap<Reference, usize>,
+    /// The keys of all footnotes that have been referred to so far.
+    seen_footnotes: HashSet<String>,
+    /// Whether the list is being written right now.
+    is_flushing: bool,
+}
+
+impl References {
+    /// The number of a reference. The same one is only listed once in each section.
+    fn index_of(&mut self, reference: Reference) -> usize {
+        if let Some(&index) = self.indices.get(&reference) {
+            return index;
+        }
+        if let Reference::Footnote(key) = &reference {
+            self.seen_footnotes.insert(key.clone());
+        }
+        self.pending.push(reference.clone());
+        let index = self.pending.len();
+        self.indices.insert(reference, index);
+        index
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -285,9 +319,8 @@ impl<W: Write> Formatter<W> {
         Self {
             writer,
             style,
-            pending_links: Vec::new(),
-            link_indices: HashMap::new(),
-            next_link_index: 1,
+            references: References::default(),
+            footnotes: Footnotes::default(),
             next_hyperlink_id: 1,
             metadata: None,
         }
@@ -308,8 +341,16 @@ impl<W: Write> Formatter<W> {
         self.next_hyperlink_id = 1;
         self.metadata = document.metadata.clone();
         let indent = " ".repeat(self.style.left_padding);
-        self.write_paragraphs(&document.paragraphs, &indent, &indent, &indent)?;
-        let _ = self.flush_pending_links(&indent)?;
+        self.references = References::default();
+        let mut paragraphs = Cow::Borrowed(document.paragraphs.as_slice());
+        self.footnotes = if footnotes::has_footnotes(&paragraphs) {
+            Footnotes::take_from(paragraphs.to_mut())
+        } else {
+            Footnotes::default()
+        };
+        self.write_paragraphs(&paragraphs, &indent, &indent, &indent)?;
+        self.add_unused_footnotes();
+        self.flush_references(&indent)?;
 
         // Write reset styles if we have any
         if !self.style.reset_styles.is_empty() {
@@ -356,7 +397,7 @@ impl<W: Write> Formatter<W> {
                     | ParagraphType::Header5
                     | ParagraphType::Header6
             ) {
-                self.flush_pending_links(blank_line_prefix)?
+                self.flush_references(blank_line_prefix)?
             } else {
                 false
             };
@@ -393,55 +434,82 @@ impl<W: Write> Formatter<W> {
         Ok(())
     }
 
-    fn flush_pending_links(&mut self, prefix: &str) -> std::io::Result<bool> {
-        if !self.style.link_footnotes {
-            if !self.pending_links.is_empty() {
-                self.pending_links.clear();
-            }
-            if !self.link_indices.is_empty() {
-                self.link_indices.clear();
-            }
-            self.next_link_index = 1;
+    /// Writes the list of link targets and footnotes that the text since the last one
+    /// refers to.
+    fn flush_references(&mut self, prefix: &str) -> std::io::Result<bool> {
+        // A footnote can have headings, too.
+        if self.references.is_flushing || self.references.pending.is_empty() {
             return Ok(false);
         }
 
-        if self.pending_links.is_empty() {
-            self.link_indices.clear();
-            self.next_link_index = 1;
-            return Ok(false);
-        }
+        // What the footnotes refer to is in the same list.
+        self.add_nested_references();
+        self.references.is_flushing = true;
+        let references = self.references.pending.clone();
 
         self.write_blank_lines_with_prefix(prefix, 1)?;
-
-        let links = std::mem::take(&mut self.pending_links);
-        self.link_indices.clear();
-
-        let max_label_width = links
-            .last()
-            .map(|link| {
-                let formatted = self.format_link_index(link.index);
-                formatted.chars().count()
-            })
-            .unwrap_or(1);
-
-        for link in &links {
-            let label = self.link_label(link.index, max_label_width);
+        let max_label_width = self.format_link_index(references.len()).chars().count();
+        for (idx, reference) in references.iter().enumerate() {
+            let label = self.link_label(idx + 1, max_label_width);
             let first_prefix = format!("{}{}", prefix, label);
             let continuation_prefix = format!("{}{}", prefix, " ".repeat(label.chars().count()));
-            let shown = printable(&link.target);
-            let footnote_text = if self.style.enable_osc8_hyperlinks {
-                let hyperlink = self.next_osc8_link(&link.target);
-                self.osc8_wrap(&hyperlink, &shown)
-            } else {
-                shown.into_owned()
-            };
-            let parts = vec![footnote_text];
-            self.write_wrapped_text(&parts, &first_prefix, &continuation_prefix)?;
-            writeln!(self.writer)?;
+            match reference {
+                Reference::Link(target) => {
+                    let shown = printable(target);
+                    let text = if self.style.enable_osc8_hyperlinks {
+                        let hyperlink = self.next_osc8_link(target);
+                        self.osc8_wrap(&hyperlink, &shown)
+                    } else {
+                        shown.into_owned()
+                    };
+                    self.write_wrapped_text(&[text], &first_prefix, &continuation_prefix)?;
+                    writeln!(self.writer)?;
+                }
+                Reference::Footnote(key) => {
+                    let children = self.footnotes.get(key).unwrap_or_default().to_vec();
+                    if children.is_empty() {
+                        writeln!(self.writer, "{}", first_prefix.trim_end())?;
+                    }
+                    self.write_paragraphs_with_prefixes(
+                        &children,
+                        &[first_prefix.as_str()],
+                        &continuation_prefix,
+                        &continuation_prefix,
+                        &continuation_prefix,
+                    )?;
+                }
+            }
         }
 
-        self.next_link_index = 1;
+        self.references.pending.clear();
+        self.references.indices.clear();
+        self.references.is_flushing = false;
         Ok(true)
+    }
+
+    /// Gives a number to everything that the pending footnotes refer to.
+    fn add_nested_references(&mut self) {
+        let mut idx = 0;
+        while let Some(reference) = self.references.pending.get(idx) {
+            if let Reference::Footnote(key) = reference {
+                let mut children = self.footnotes.get(key).unwrap_or_default().to_vec();
+                footnotes::visit_spans_mut(&mut children, &mut |span| {
+                    self.reference_index(span);
+                });
+            }
+            idx += 1;
+        }
+    }
+
+    /// Adds the footnotes that nothing refers to, so that nothing is missing.
+    fn add_unused_footnotes(&mut self) {
+        self.add_nested_references();
+        for key in self.footnotes.keys().to_vec() {
+            if !self.references.seen_footnotes.contains(&key) {
+                self.references.index_of(Reference::Footnote(key));
+                self.add_nested_references();
+            }
+        }
     }
 
     fn write_paragraph(
@@ -561,6 +629,8 @@ impl<W: Write> Formatter<W> {
             ParagraphType::HorizontalRule => {
                 self.write_horizontal_rule(prefix)?;
             }
+            // These have been taken out of the document.
+            ParagraphType::Footnote => {}
             ParagraphType::DefinitionList => {
                 self.write_definition_list(
                     paragraph.definition_items(),
@@ -599,18 +669,16 @@ impl<W: Write> Formatter<W> {
         let mut inner = Formatter {
             style,
             writer: Vec::new(),
-            pending_links: std::mem::take(&mut self.pending_links),
-            link_indices: std::mem::take(&mut self.link_indices),
-            next_link_index: self.next_link_index,
+            references: std::mem::take(&mut self.references),
+            footnotes: std::mem::take(&mut self.footnotes),
             next_hyperlink_id: self.next_hyperlink_id,
             metadata: self.metadata.take(),
         };
         let children = paragraph.children_with_alert_title(inner.metadata.as_ref());
         let children = children.into_owned();
         let result = inner.write_paragraphs(&children, "", "", "");
-        self.pending_links = inner.pending_links;
-        self.link_indices = inner.link_indices;
-        self.next_link_index = inner.next_link_index;
+        self.references = inner.references;
+        self.footnotes = inner.footnotes;
         self.next_hyperlink_id = inner.next_hyperlink_id;
         self.metadata = inner.metadata;
         result?;
@@ -1397,6 +1465,13 @@ impl<W: Write> Formatter<W> {
         if span.style == InlineStyle::Link {
             return self.collect_link_text(span, parts);
         }
+        if footnotes::is_reference(span) {
+            match self.reference_index(span) {
+                Some(index) => self.push_reference_index(parts, index),
+                None => self.push_text_fragment(parts, &format!("[{}]", span.text)),
+            }
+            return Ok(());
+        }
 
         if span.children.is_empty() {
             self.push_text_fragment(parts, &span.text);
@@ -1470,11 +1545,7 @@ impl<W: Write> Formatter<W> {
             return Ok(());
         }
 
-        let footnote_index = if self.style.link_footnotes {
-            Some(self.register_numbered_link(target))
-        } else {
-            None
-        };
+        let footnote_index = self.reference_index(span);
 
         if let Some(link) = &hyperlink {
             parts.push(self.osc8_start(link));
@@ -1493,9 +1564,41 @@ impl<W: Write> Formatter<W> {
         }
 
         if let Some(index) = footnote_index {
-            parts.push(self.inline_link_index(index));
+            self.push_reference_index(parts, index);
         }
         Ok(())
+    }
+
+    /// The number of the link target or footnote that a span refers to, if it has one.
+    fn reference_index(&mut self, span: &Span) -> Option<usize> {
+        let reference = match (span.style, &span.link_target) {
+            (InlineStyle::Footnote, _) => {
+                let key = footnotes::key(&span.text);
+                self.footnotes.get(&key)?;
+                Reference::Footnote(key)
+            }
+            (InlineStyle::Link, Some(target))
+                if self.style.link_footnotes
+                    && span.has_content()
+                    && !Self::is_mailto_with_matching_description(span, target) =>
+            {
+                Reference::Link(target.clone())
+            }
+            _ => return None,
+        };
+        Some(self.references.index_of(reference))
+    }
+
+    fn push_reference_index(&self, parts: &mut Vec<String>, index: usize) {
+        // Two superscript numbers in a row would look like a single one.
+        let previous = parts.iter().rev().find(|part| !part.starts_with('\x1b'));
+        let is_superscript = |ch: char| SUPERSCRIPTS.contains(&ch);
+        if self.style.link_index_format == LinkIndexFormat::SuperscriptArabic
+            && previous.is_some_and(|part| part.ends_with(is_superscript))
+        {
+            parts.push(",".to_string());
+        }
+        parts.push(self.format_link_index(index));
     }
 
     fn is_mailto_with_matching_description(span: &Span, target: &str) -> bool {
@@ -1557,21 +1660,6 @@ impl<W: Write> Formatter<W> {
         Osc8Link::new(Some(id), target.to_string())
     }
 
-    fn register_numbered_link(&mut self, target: &str) -> usize {
-        if let Some(&index) = self.link_indices.get(target) {
-            return index;
-        }
-
-        let index = self.next_link_index;
-        self.next_link_index += 1;
-        self.pending_links.push(LinkReference {
-            index,
-            target: target.to_string(),
-        });
-        self.link_indices.insert(target.to_string(), index);
-        index
-    }
-
     fn osc8_start(&self, link: &Osc8Link) -> String {
         let params = link
             .id
@@ -1604,13 +1692,6 @@ impl<W: Write> Formatter<W> {
         label
     }
 
-    fn inline_link_index(&self, index: usize) -> String {
-        match self.style.link_index_format {
-            LinkIndexFormat::SuperscriptArabic => self.superscript_number(index),
-            LinkIndexFormat::Bracketed => format!("[{}]", index),
-        }
-    }
-
     fn format_link_index(&self, index: usize) -> String {
         match self.style.link_index_format {
             LinkIndexFormat::SuperscriptArabic => self.superscript_number(index),
@@ -1619,7 +1700,6 @@ impl<W: Write> Formatter<W> {
     }
 
     fn superscript_number(&self, index: usize) -> String {
-        const SUPERSCRIPTS: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
         index
             .to_string()
             .chars()

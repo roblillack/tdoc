@@ -3,6 +3,7 @@
 use super::{
     alert_marker, can_follow_alert_marker, collect_plain_text, language_line,
     needs_block_separator, write_checklist_items, write_paragraph, write_paragraphs,
+    FOOTNOTE_INDENTATION,
 };
 use crate::source::{
     checklist_similarity, entry_similarity, is_alike, is_empty, join_items, line_break,
@@ -33,6 +34,9 @@ impl Syntax for MarkdownSyntax {
                 Paragraph::Quote { .. } | Paragraph::Alert { .. },
                 Paragraph::Quote { .. } | Paragraph::Alert { .. },
             ) => splice_quote(source, &block.range, blocks, old, new),
+            (Inner::Blocks(blocks), Paragraph::Footnote { .. }, Paragraph::Footnote { .. }) => {
+                splice_footnote(source, &block.range, blocks, old, new)
+            }
             (
                 Inner::Items(items),
                 Paragraph::UnorderedList { entries: old },
@@ -60,7 +64,7 @@ impl Syntax for MarkdownSyntax {
     fn needs_blank_line(
         &self,
         (previous, _): (&Paragraph, &str),
-        (_, next_source): (&Paragraph, &str),
+        (next, next_source): (&Paragraph, &str),
     ) -> bool {
         let ends_itself = matches!(
             previous,
@@ -80,7 +84,7 @@ impl Syntax for MarkdownSyntax {
         ]
         .iter()
         .any(|marker| next_source.starts_with(marker));
-        !ends_itself && !interrupts_text
+        !ends_itself && !interrupts_text && !matches!(next, Paragraph::Footnote { .. })
     }
 
     fn separator(
@@ -88,9 +92,14 @@ impl Syntax for MarkdownSyntax {
         (previous, previous_source): (&Paragraph, &str),
         (next, next_source): (&Paragraph, &str),
     ) -> Option<&'static str> {
-        // An indented block below a list belongs to the last item.
+        // An indented block below a list belongs to the last item. The same goes for
+        // footnotes.
         let continues_item = next_source.starts_with([' ', '\t'])
-            && (is_list(previous) || matches!(previous, Paragraph::DefinitionList { .. }));
+            && (is_list(previous)
+                || matches!(
+                    previous,
+                    Paragraph::DefinitionList { .. } | Paragraph::Footnote { .. }
+                ));
         // Two lists with the same kind of marker are one list.
         let continues_list = is_list(previous)
             && is_list(next)
@@ -266,6 +275,36 @@ fn splice_quote(
         gap = format!("{line_break}{}{line_break}{prefix}", prefix.trim_end());
     }
     Ok(Some(format!("{before}{new_marker}{gap}{text}")))
+}
+
+/// Writes the blocks of a footnote with the same label.
+fn splice_footnote(
+    source: &str,
+    range: &Range<usize>,
+    blocks: &[SourceBlock],
+    old: &Paragraph,
+    new: &Paragraph,
+) -> io::Result<Option<String>> {
+    let (old_children, new_children) = (old.children(), new.children());
+    let is_text = |block: Option<&Paragraph>| matches!(block, Some(Paragraph::Text { .. }));
+    // The lines of the first block may have any indentation, which only makes no
+    // difference if it is text.
+    let keeps_first = old_children.first() == new_children.first()
+        || (is_text(old_children.first()) && is_text(new_children.first()));
+    if old.footnote_label() != new.footnote_label() || !keeps_first {
+        return Ok(None);
+    }
+    let prefix = format!("{}{FOOTNOTE_INDENTATION}", line_prefix(source, range.start));
+    let kind = ContainerKind::Quote;
+    splice_container_with(
+        source,
+        range,
+        blocks,
+        old_children,
+        new_children,
+        kind,
+        &prefix,
+    )
 }
 
 /// Writes the blocks of a quote or list item, along with everything else that is
