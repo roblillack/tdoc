@@ -1,6 +1,6 @@
 [package]
 name = "tdoc"
-version = "0.13.0"
+version = "0.13.1"
 edition = "2021"
 description = "Library and CLI for reading, rendering, and converting text documents across Markdown, AsciiDoc, HTML, Gemini, and FTML"
 authors = ["Rob Lillack <rob@lillack.net>"]
