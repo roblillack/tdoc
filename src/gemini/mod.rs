@@ -285,8 +285,13 @@ fn write_paragraph<W: Write>(
             writeln!(writer)?;
         }
         Paragraph::CodeBlock { content, .. } => {
+            let code = spans_to_plain(content);
             writeln!(writer, "```")?;
-            write_spans_plain(writer, content)?;
+            write!(writer, "{code}")?;
+            // The closing fence needs a line of its own.
+            if !code.is_empty() && !code.ends_with('\n') {
+                writeln!(writer)?;
+            }
             writeln!(writer, "```")?;
         }
         Paragraph::Quote { .. } | Paragraph::Alert { .. } => {
@@ -782,6 +787,22 @@ mod tests {
         write(&mut output, &doc).unwrap();
         let result = String::from_utf8(output).unwrap();
         assert_eq!(result, "> This is quoted.\n");
+    }
+
+    #[test]
+    fn code_blocks_end_even_without_a_final_newline() {
+        for (code, expected) in [
+            ("a\nb", "```\na\nb\n```\n\nAfter\n"),
+            ("a\nb\n", "```\na\nb\n```\n\nAfter\n"),
+            ("", "```\n```\n\nAfter\n"),
+        ] {
+            let mut output = Vec::new();
+            write(&mut output, &doc(vec![code_block__(code), p__("After")])).unwrap();
+            assert_eq!(String::from_utf8(output.clone()).unwrap(), expected);
+
+            let parsed = parse(&output[..]).unwrap();
+            assert_eq!(parsed.paragraphs.last(), Some(&p__("After")));
+        }
     }
 
     #[test]
