@@ -72,8 +72,34 @@ fn printable(text: &str) -> Cow<'_, str> {
     )
 }
 
-#[derive(Clone)]
-/// Opening and closing escape sequences for a particular inline style.
+/// The columns that a character of a code block takes up. Tabs count as one.
+fn code_char_width(ch: char) -> usize {
+    UnicodeWidthChar::width(ch).unwrap_or(1)
+}
+
+/// Replaces tabs with spaces up to the next multiple of 8 columns.
+fn expand_tabs(line: &str) -> Cow<'_, str> {
+    const TAB_WIDTH: usize = 8;
+    if !line.contains('\t') {
+        return Cow::Borrowed(line);
+    }
+    let mut expanded = String::new();
+    let mut column = 0;
+    for ch in line.chars() {
+        if ch == '\t' {
+            let width = TAB_WIDTH - column % TAB_WIDTH;
+            expanded.push_str(&" ".repeat(width));
+            column += width;
+        } else {
+            expanded.push(ch);
+            column += code_char_width(ch);
+        }
+    }
+    Cow::Owned(expanded)
+}
+
+#[derive(Clone, Debug, Default)]
+/// Opening and closing escape sequences for a particular style. Both are empty by default.
 pub struct StyleTags {
     pub begin: String,
     pub end: String,
@@ -85,6 +111,13 @@ impl StyleTags {
             begin: begin.into(),
             end: end.into(),
         }
+    }
+
+    fn apply(&self, text: &str) -> String {
+        if text.is_empty() {
+            return String::new();
+        }
+        format!("{}{}{}", self.begin, text, self.end)
     }
 }
 
@@ -176,6 +209,17 @@ pub struct FormattingStyle {
     /// What to put on the left of alerts, in the order of [`AlertKind::ALL`]. Without it,
     /// alerts have a `|` on each side.
     pub alert_prefixes: Option<[String; 5]>,
+    /// The characters that headings of level 2 and 3 are underlined with.
+    pub heading_underlines: [char; 2],
+    /// The character that the lines above and below code blocks consist of.
+    pub code_block_line: char,
+    /// Whether the line above a code block contains its language.
+    pub show_code_language: bool,
+    /// The style of the lines of headings and code blocks, and of `quote_prefix`.
+    pub line_style: StyleTags,
+    /// The style of code blocks, including their lines. If there is one, code blocks are
+    /// filled up to the wrap width, so that it can have a background color.
+    pub code_block_style: StyleTags,
 }
 
 impl Default for FormattingStyle {
@@ -192,6 +236,11 @@ impl Default for FormattingStyle {
             link_footnotes: true,
             table_borders: TableBorders::ascii(),
             alert_prefixes: None,
+            heading_underlines: ['=', '-'],
+            code_block_line: '-',
+            show_code_language: false,
+            line_style: StyleTags::default(),
+            code_block_style: StyleTags::default(),
         }
     }
 }
@@ -203,6 +252,9 @@ impl FormattingStyle {
     }
 
     /// Creates a style that emits ANSI escape codes for bold, italic, and other emphasis.
+    ///
+    /// The colors are those for dark terminals, but code blocks have no background. Use
+    /// [`Self::set_light_background`] if the background of the terminal is known.
     pub fn ansi() -> Self {
         let mut text_styles = HashMap::new();
         text_styles.insert(InlineStyle::Bold, StyleTags::new("\x1b[1m", "\x1b[22m"));
@@ -217,10 +269,10 @@ impl FormattingStyle {
         );
         text_styles.insert(InlineStyle::Strike, StyleTags::new("\x1b[9m", "\x1b[29m"));
 
-        Self {
+        let mut style = Self {
             reset_styles: "\x1b[0m".to_string(),
             text_styles,
-            quote_prefix: DEFAULT_QUOTE_PREFIX.to_string(),
+            quote_prefix: "▌ ".to_string(),
             unordered_list_item_prefix: DEFAULT_UNORDERED_LIST_ITEM_PREFIX.to_string(),
             wrap_width: DEFAULT_WRAP_WIDTH,
             left_padding: 0,
@@ -230,7 +282,36 @@ impl FormattingStyle {
             table_borders: TableBorders::unicode(),
             // Blue, green, magenta, yellow, and red.
             alert_prefixes: Some([34, 32, 35, 33, 31].map(|c| format!("\x1b[{c}m▌\x1b[39m "))),
+            heading_underlines: ['═', '─'],
+            code_block_line: '─',
+            show_code_language: true,
+            line_style: StyleTags::default(),
+            code_block_style: StyleTags::default(),
+        };
+        style.set_text_colors(false);
+        style
+    }
+
+    /// Adapts the colors of an [ANSI style](Self::ansi) to the background of the terminal,
+    /// and gives code blocks a background that is close to it.
+    pub fn set_light_background(&mut self, is_light: bool) {
+        self.set_text_colors(is_light);
+        let gray = if is_light { 255 } else { 236 };
+        self.code_block_style = StyleTags::new(format!("\x1b[48;5;{gray}m"), "\x1b[49m");
+    }
+
+    fn set_text_colors(&mut self, is_light: bool) {
+        // Dimming leaves too little contrast on a light background.
+        let (blue, magenta, gray) = if is_light {
+            (34, 35, "90")
+        } else {
+            (94, 95, "2;37")
+        };
+        for (style, color) in [(InlineStyle::Link, blue), (InlineStyle::Code, magenta)] {
+            let tags = StyleTags::new(format!("\x1b[{color}m"), "\x1b[39m");
+            self.text_styles.insert(style, tags);
         }
+        self.line_style = StyleTags::new(format!("\x1b[{gray}m"), "\x1b[22;39m");
     }
 }
 
@@ -257,6 +338,8 @@ pub struct Formatter<W: Write> {
     /// Those of the document that is being written.
     footnotes: Footnotes,
     next_hyperlink_id: usize,
+    /// The styles around the span that is being formatted.
+    open_styles: Vec<InlineStyle>,
     /// That of the document that is being written.
     metadata: Option<Metadata>,
 }
@@ -322,6 +405,7 @@ impl<W: Write> Formatter<W> {
             references: References::default(),
             footnotes: Footnotes::default(),
             next_hyperlink_id: 1,
+            open_styles: Vec::new(),
             metadata: None,
         }
     }
@@ -462,6 +546,10 @@ impl<W: Write> Formatter<W> {
                     } else {
                         shown.into_owned()
                     };
+                    let text = match self.style.text_styles.get(&InlineStyle::Link) {
+                        Some(tags) => format!("{}{}{}", tags.begin, text, tags.end),
+                        None => text,
+                    };
                     self.write_wrapped_text(&[text], &first_prefix, &continuation_prefix)?;
                     writeln!(self.writer)?;
                 }
@@ -536,16 +624,21 @@ impl<W: Write> Formatter<W> {
                 self.write_text_paragraph(paragraph.content(), prefix, continuation_prefix)?;
             }
             ParagraphType::CodeBlock => {
-                self.write_code_block_paragraph(paragraph.content(), prefix, continuation_prefix)?;
+                self.write_code_block_paragraph(
+                    paragraph.content(),
+                    paragraph.language(),
+                    prefix,
+                    continuation_prefix,
+                )?;
             }
             ParagraphType::Alert => {
                 self.write_alert(paragraph, prefix, continuation_prefix)?;
             }
             ParagraphType::Quote => {
                 // Only the first line may contain the marker of a list item.
-                let first_prefix = format!("{}{}", prefix, self.style.quote_prefix);
-                let quote_continuation =
-                    format!("{}{}", continuation_prefix, self.style.quote_prefix);
+                let quote_prefix = self.style.line_style.apply(&self.style.quote_prefix);
+                let first_prefix = format!("{prefix}{quote_prefix}");
+                let quote_continuation = format!("{continuation_prefix}{quote_prefix}");
 
                 self.write_paragraphs_with_prefixes(
                     paragraph.children(),
@@ -567,8 +660,8 @@ impl<W: Write> Formatter<W> {
                     let bullet_prefix =
                         format!("{}{}", first_prefix, self.style.unordered_list_item_prefix);
                     let bullet_continuation = {
-                        let desired_width = bullet_prefix.chars().count();
-                        let current_width = base_prefix.chars().count();
+                        let desired_width = self.visible_width(&bullet_prefix);
+                        let current_width = self.visible_width(base_prefix);
                         let mut continuation = base_prefix.to_string();
                         if desired_width > current_width {
                             continuation.push_str(&" ".repeat(desired_width - current_width));
@@ -600,8 +693,8 @@ impl<W: Write> Formatter<W> {
 
                     let bullet_prefix = format!("{}{:2}. ", numbering_prefix, i + 1);
                     let bullet_continuation = {
-                        let desired_width = bullet_prefix.chars().count();
-                        let current_width = base_prefix.chars().count();
+                        let desired_width = self.visible_width(&bullet_prefix);
+                        let current_width = self.visible_width(base_prefix);
                         let mut continuation = base_prefix.to_string();
                         if desired_width > current_width {
                             continuation.push_str(&" ".repeat(desired_width - current_width));
@@ -672,6 +765,7 @@ impl<W: Write> Formatter<W> {
             references: std::mem::take(&mut self.references),
             footnotes: std::mem::take(&mut self.footnotes),
             next_hyperlink_id: self.next_hyperlink_id,
+            open_styles: Vec::new(),
             metadata: self.metadata.take(),
         };
         let children = paragraph.children_with_alert_title(inner.metadata.as_ref());
@@ -752,7 +846,7 @@ impl<W: Write> Formatter<W> {
         const HALF: &str = "─────";
         let rule = format!("{HALF} • {HALF}");
 
-        let prefix_width = prefix.chars().count();
+        let prefix_width = self.visible_width(prefix);
         let available_width = self.style.wrap_width.saturating_sub(prefix_width);
         let rule_width = self.visible_width(&rule);
         let padding = available_width.saturating_sub(rule_width) / 2;
@@ -848,10 +942,9 @@ impl<W: Write> Formatter<W> {
         // contributes its content plus three structural characters (two
         // padding spaces and a trailing border); the table also has a single
         // leading border.
-        let prefix_width = prefix
-            .chars()
-            .count()
-            .max(continuation_prefix.chars().count());
+        let prefix_width = self
+            .visible_width(prefix)
+            .max(self.visible_width(continuation_prefix));
         let structural = 3 * column_count + 1;
         let available = self.style.wrap_width.saturating_sub(prefix_width);
         let content_budget = available.saturating_sub(structural);
@@ -1179,20 +1272,28 @@ impl<W: Write> Formatter<W> {
     fn write_code_block_paragraph(
         &mut self,
         spans: &[Span],
+        language: Option<&str>,
         prefix: &str,
         continuation_prefix: &str,
     ) -> std::io::Result<()> {
-        self.write_code_block_fence(prefix)?;
+        let language = language.filter(|_| self.style.show_code_language);
+        self.write_code_block_fence(language, prefix)?;
 
         let mut code_text = Self::collect_code_text(spans);
         if !code_text.is_empty() {
             code_text = code_text.replace("\r\n", "\n").replace('\r', "\n");
             for line in code_text.split('\n') {
-                self.write_hard_wrapped_code_line(line, continuation_prefix)?;
+                // Terminals don't fill the space that a tab skips.
+                let line = if self.style.code_block_style.begin.is_empty() {
+                    Cow::Borrowed(line)
+                } else {
+                    expand_tabs(line)
+                };
+                self.write_hard_wrapped_code_line(&line, continuation_prefix)?;
             }
         }
 
-        self.write_code_block_fence(continuation_prefix)?;
+        self.write_code_block_fence(None, continuation_prefix)?;
         Ok(())
     }
 
@@ -1204,41 +1305,71 @@ impl<W: Write> Formatter<W> {
         let available_width = self
             .style
             .wrap_width
-            .saturating_sub(continuation_prefix.chars().count())
+            .saturating_sub(self.visible_width(continuation_prefix))
             .max(1);
 
         if line.is_empty() {
-            writeln!(self.writer, "{}", continuation_prefix)?;
-            return Ok(());
+            return self.write_code_block_row("", continuation_prefix);
         }
 
         let mut remaining = line;
         while !remaining.is_empty() {
             let mut end_idx = 0;
-            for (count, (idx, ch)) in remaining.char_indices().enumerate() {
-                if count >= available_width {
+            let mut width = 0;
+            for (idx, ch) in remaining.char_indices() {
+                width += code_char_width(ch);
+                if width > available_width && idx > 0 {
                     break;
                 }
                 end_idx = idx + ch.len_utf8();
             }
 
-            if end_idx == 0 {
-                end_idx = remaining.len();
-            }
-
             let (chunk, rest) = remaining.split_at(end_idx);
-            writeln!(self.writer, "{}{}", continuation_prefix, chunk)?;
+            self.write_code_block_row(chunk, continuation_prefix)?;
             remaining = rest;
         }
 
         Ok(())
     }
 
-    fn write_code_block_fence(&mut self, prefix: &str) -> std::io::Result<()> {
-        const MIN_FENCE_WIDTH: usize = 4;
-        let available_width = self.style.wrap_width.saturating_sub(prefix.chars().count());
-        let dash_count = available_width.max(MIN_FENCE_WIDTH);
-        writeln!(self.writer, "{}{}", prefix, "-".repeat(dash_count))
+    fn write_code_block_fence(
+        &mut self,
+        language: Option<&str>,
+        prefix: &str,
+    ) -> std::io::Result<()> {
+        let width = self.code_block_width(prefix);
+        let character = self.style.code_block_line;
+        let mut line = String::new();
+        if let Some(language) = language {
+            let words: Vec<&str> = language.split_whitespace().collect();
+            let title = format!("{character}{character} {} ", words.join(" "));
+            // There is always some of the line on the right.
+            (line, _) = self.split_at_visible_width(&printable(&title), width - 1);
+        }
+        let rest = width.saturating_sub(self.visible_width(&line));
+        line.extend((0..rest).map(|_| character));
+        let line = self.style.line_style.apply(&line);
+        self.write_code_block_row(&line, prefix)
+    }
+
+    fn code_block_width(&self, prefix: &str) -> usize {
+        const MIN_WIDTH: usize = 4;
+        let available_width = self
+            .style
+            .wrap_width
+            .saturating_sub(self.visible_width(prefix));
+        available_width.max(MIN_WIDTH)
+    }
+
+    /// Writes a row of a code block, and fills it if code blocks have a style.
+    fn write_code_block_row(&mut self, text: &str, prefix: &str) -> std::io::Result<()> {
+        let StyleTags { begin, end } = &self.style.code_block_style;
+        if begin.is_empty() {
+            return writeln!(self.writer, "{prefix}{text}");
+        }
+        let width = self.code_block_width(prefix);
+        let space = " ".repeat(width.saturating_sub(self.visible_width(text)));
+        writeln!(self.writer, "{prefix}{begin}{text}{space}{end}")
     }
 
     fn collect_code_text(spans: &[Span]) -> String {
@@ -1328,7 +1459,7 @@ impl<W: Write> Formatter<W> {
     fn write_header1_paragraph(&mut self, spans: &[Span], prefix: &str) -> std::io::Result<()> {
         let (bold_text, visible_width) = self.render_heading_text(spans)?;
 
-        let prefix_width = prefix.chars().count();
+        let prefix_width = self.visible_width(prefix);
         let available_width = self.style.wrap_width.saturating_sub(prefix_width);
         if visible_width <= available_width {
             let padding = if available_width > visible_width {
@@ -1354,7 +1485,7 @@ impl<W: Write> Formatter<W> {
 
     fn write_header2_paragraph(&mut self, spans: &[Span], prefix: &str) -> std::io::Result<()> {
         let (bold_text, _) = self.render_heading_text(spans)?;
-        let prefix_width = prefix.chars().count();
+        let prefix_width = self.visible_width(prefix);
         let parts = vec![bold_text];
         let line_widths = self.measure_wrapped_lines(&parts, prefix_width, prefix_width);
 
@@ -1362,18 +1493,13 @@ impl<W: Write> Formatter<W> {
         writeln!(self.writer)?;
 
         let underline_width = line_widths.into_iter().max().unwrap_or(0);
-        write!(self.writer, "{}", prefix)?;
-        for _ in 0..underline_width {
-            write!(self.writer, "=")?;
-        }
-        writeln!(self.writer)?;
-
-        Ok(())
+        let line = self.styled_line(self.style.heading_underlines[0], underline_width);
+        writeln!(self.writer, "{prefix}{line}")
     }
 
     fn write_header3_paragraph(&mut self, spans: &[Span], prefix: &str) -> std::io::Result<()> {
         let (bold_text, _) = self.render_heading_text(spans)?;
-        let prefix_width = prefix.chars().count();
+        let prefix_width = self.visible_width(prefix);
         let parts = vec![bold_text];
         let line_widths = self.measure_wrapped_lines(&parts, prefix_width, prefix_width);
 
@@ -1381,13 +1507,14 @@ impl<W: Write> Formatter<W> {
         writeln!(self.writer)?;
 
         let underline_width = line_widths.into_iter().max().unwrap_or(0);
-        write!(self.writer, "{}", prefix)?;
-        for _ in 0..underline_width {
-            write!(self.writer, "-")?;
-        }
-        writeln!(self.writer)?;
+        let line = self.styled_line(self.style.heading_underlines[1], underline_width);
+        writeln!(self.writer, "{prefix}{line}")
+    }
 
-        Ok(())
+    /// A horizontal line that is part of a heading or code block.
+    fn styled_line(&self, character: char, width: usize) -> String {
+        let line = character.to_string().repeat(width);
+        self.style.line_style.apply(&line)
     }
 
     /// Headings from level 4 on are only bold.
@@ -1473,27 +1600,38 @@ impl<W: Write> Formatter<W> {
             return Ok(());
         }
 
-        if span.children.is_empty() {
+        self.begin_style(span.style, parts);
+        if !span.text.is_empty() {
             self.push_text_fragment(parts, &span.text);
-        } else {
-            if let Some(style_tags) = self.style.text_styles.get(&span.style) {
-                parts.push(style_tags.begin.clone());
-            }
-
-            if !span.text.is_empty() {
-                self.push_text_fragment(parts, &span.text);
-            }
-
-            for child in &span.children {
-                self.collect_formatted_text(child, parts)?;
-            }
-
-            if let Some(style_tags) = self.style.text_styles.get(&span.style) {
-                parts.push(style_tags.end.clone());
-            }
         }
+        for child in &span.children {
+            self.collect_formatted_text(child, parts)?;
+        }
+        self.end_style(span.style, parts);
 
         Ok(())
+    }
+
+    fn begin_style(&mut self, style: InlineStyle, parts: &mut Vec<String>) {
+        if let Some(tags) = self.style.text_styles.get(&style) {
+            parts.push(tags.begin.clone());
+        }
+        self.open_styles.push(style);
+    }
+
+    fn end_style(&mut self, style: InlineStyle, parts: &mut Vec<String>) {
+        self.open_styles.pop();
+        let text_styles = &self.style.text_styles;
+        let Some(tags) = text_styles.get(&style) else {
+            return;
+        };
+        parts.push(tags.end.clone());
+        // This has also ended the styles around it that end the same way, such as the
+        // color of a link that contains code.
+        let outer = self.open_styles.iter().filter_map(|s| text_styles.get(s));
+        if let Some(outer) = outer.rev().find(|outer| outer.end == tags.end) {
+            parts.push(outer.begin.clone());
+        }
     }
 
     fn collect_link_text(&mut self, span: &Span, parts: &mut Vec<String>) -> std::io::Result<()> {
@@ -1515,6 +1653,7 @@ impl<W: Write> Formatter<W> {
 
         if !span.has_content() {
             // A bare autolink shows its own target as the link text.
+            self.begin_style(InlineStyle::Link, parts);
             if let Some(link) = &hyperlink {
                 parts.push(self.osc8_start(link));
             }
@@ -1522,10 +1661,12 @@ impl<W: Write> Formatter<W> {
             if hyperlink.is_some() {
                 parts.push(self.osc8_end());
             }
+            self.end_style(InlineStyle::Link, parts);
             return Ok(());
         }
 
         if Self::is_mailto_with_matching_description(span, target) {
+            self.begin_style(InlineStyle::Link, parts);
             if let Some(link) = &hyperlink {
                 parts.push(self.osc8_start(link));
             }
@@ -1541,12 +1682,14 @@ impl<W: Write> Formatter<W> {
             if hyperlink.is_some() {
                 parts.push(self.osc8_end());
             }
+            self.end_style(InlineStyle::Link, parts);
 
             return Ok(());
         }
 
         let footnote_index = self.reference_index(span);
 
+        self.begin_style(InlineStyle::Link, parts);
         if let Some(link) = &hyperlink {
             parts.push(self.osc8_start(link));
         }
@@ -1562,6 +1705,7 @@ impl<W: Write> Formatter<W> {
         if hyperlink.is_some() {
             parts.push(self.osc8_end());
         }
+        self.end_style(InlineStyle::Link, parts);
 
         if let Some(index) = footnote_index {
             self.push_reference_index(parts, index);
@@ -1739,7 +1883,7 @@ impl<W: Write> Formatter<W> {
                     write!(self.writer, "{}", prefix)?;
                     self.write_wrapped_line(
                         line,
-                        prefix.chars().count(),
+                        self.visible_width(prefix),
                         continuation_prefix,
                         &mut active_styles,
                         &mut active_osc_links,
@@ -1748,7 +1892,7 @@ impl<W: Write> Formatter<W> {
                     self.write_line_break(continuation_prefix, &active_styles, &active_osc_links)?;
                     self.write_wrapped_line(
                         line,
-                        continuation_prefix.chars().count(),
+                        self.visible_width(continuation_prefix),
                         continuation_prefix,
                         &mut active_styles,
                         &mut active_osc_links,
@@ -1759,7 +1903,7 @@ impl<W: Write> Formatter<W> {
             write!(self.writer, "{}", prefix)?;
             self.write_wrapped_line(
                 &full_text,
-                prefix.chars().count(),
+                self.visible_width(prefix),
                 continuation_prefix,
                 &mut active_styles,
                 &mut active_osc_links,
@@ -1984,7 +2128,7 @@ impl<W: Write> Formatter<W> {
                 let trimmed_line = current_line.trim_end();
                 write!(self.writer, "{}", trimmed_line)?;
                 self.write_line_break(continuation_prefix, active_styles, active_osc_links)?;
-                line_width = continuation_prefix.chars().count();
+                line_width = self.visible_width(continuation_prefix);
                 current_line.clear();
                 pending_whitespace.clear();
             }
@@ -2065,10 +2209,12 @@ impl<W: Write> Formatter<W> {
             let sequence = capture.as_str();
             if let Some(style) = self.find_style_start(sequence) {
                 active_styles.push(style);
-            } else if let Some(style) = self.find_style_end(sequence) {
-                if let Some(idx) = active_styles.iter().rposition(|s| *s == style) {
-                    active_styles.remove(idx);
-                }
+            } else {
+                // Different styles can end the same way, such as those with a color.
+                active_styles.retain(|style| {
+                    let tags = self.style.text_styles.get(style);
+                    !tags.is_some_and(|tags| tags.end == sequence)
+                });
             }
         }
     }
@@ -2096,16 +2242,6 @@ impl<W: Write> Formatter<W> {
     fn find_style_start(&self, sequence: &str) -> Option<InlineStyle> {
         self.style.text_styles.iter().find_map(|(style, tags)| {
             if tags.begin == sequence {
-                Some(*style)
-            } else {
-                None
-            }
-        })
-    }
-
-    fn find_style_end(&self, sequence: &str) -> Option<InlineStyle> {
-        self.style.text_styles.iter().find_map(|(style, tags)| {
-            if tags.end == sequence {
                 Some(*style)
             } else {
                 None
@@ -2835,8 +2971,8 @@ mod tests {
         let result = String::from_utf8(output).unwrap();
 
         assert!(
-            result.contains("\x1b[27m\n| \x1b[7m"),
-            "Expected quote prefix to remain unstyled around forced line breaks"
+            result.contains("\x1b[27m\n\x1b[2;37m▌ \x1b[22;39m\x1b[7m"),
+            "Expected quote prefix to keep its own style around forced line breaks"
         );
     }
 
@@ -2897,7 +3033,7 @@ mod tests {
 
         assert!(result.contains("\x1b]8;id=1;https://example.com/docs\x1b\\Docs"));
         let docs_pos = result.find("Docs").unwrap();
-        let index_marker = "\x1b]8;;\x1b\\¹";
+        let index_marker = "\x1b]8;;\x1b\\\x1b[39m¹";
         let index_pos = result
             .find(index_marker)
             .expect("superscript index marker missing");
@@ -2906,7 +3042,7 @@ mod tests {
             "\x1b]8;id=2;https://example.com/plain\x1b\\https://example.com/plain\x1b]8;;\x1b\\"
         ));
         assert!(result.contains(
-            "¹ \x1b]8;id=3;https://example.com/docs\x1b\\https://example.com/docs\x1b]8;;\x1b\\"
+            "¹ \x1b[94m\x1b]8;id=3;https://example.com/docs\x1b\\https://example.com/docs\x1b]8;;\x1b\\"
         ));
         assert!(result.ends_with("\x1b[0m"));
     }
@@ -2937,7 +3073,7 @@ mod tests {
             result.contains("\x1b]8;id=2;https://example.com/plain\x1b\\https://example.com/plain")
         );
         assert!(result.contains("Next section"));
-        assert!(!result.contains("\x1b]8;;\x1b\\¹"));
+        assert!(!result.contains("\x1b]8;;\x1b\\\x1b[39m¹"));
         assert!(!result.contains("\n¹ "));
         assert!(result.ends_with("\x1b[0m"));
     }
@@ -2967,8 +3103,8 @@ mod tests {
             .write_document(&doc)
             .unwrap();
         let ansi_result = String::from_utf8(ansi_output).unwrap();
-        assert!(ansi_result.contains("Docs\x1b]8;;\x1b\\¹"));
-        assert!(ansi_result.contains("Docs again\x1b]8;;\x1b\\¹"));
+        assert!(ansi_result.contains("Docs\x1b]8;;\x1b\\\x1b[39m¹"));
+        assert!(ansi_result.contains("Docs again\x1b]8;;\x1b\\\x1b[39m¹"));
         assert_eq!(ansi_result.matches("\n¹ ").count(), 1);
         assert!(!ansi_result.contains('²'));
     }
@@ -3044,12 +3180,114 @@ mod tests {
             result.contains(mailto_sequence),
             "expected OSC 8 wrapped mailto link"
         );
-        assert!(!result.contains("support@example.com\x1b]8;;\x1b\\¹"));
+        assert!(!result.contains("support@example.com\x1b]8;;\x1b\\\x1b[39m¹"));
         assert!(result.contains("\x1b]8;id=2;https://example.com/docs\x1b\\Docs"));
         assert!(result.contains(
-            "¹ \x1b]8;id=3;https://example.com/docs\x1b\\https://example.com/docs\x1b]8;;\x1b\\"
+            "¹ \x1b[94m\x1b]8;id=3;https://example.com/docs\x1b\\https://example.com/docs\x1b]8;;\x1b\\"
         ));
         assert!(result.ends_with("\x1b[0m"));
+    }
+
+    #[test]
+    fn colors_depend_on_the_background() {
+        let document = doc(vec![
+            p_(vec![
+                link_text__("https://a.b", "link"),
+                span(" "),
+                code__("code"),
+            ]),
+            code_block__("x"),
+        ]);
+        let mut style = FormattingStyle::ansi();
+        style.wrap_width = 10;
+        // The background is unknown.
+        let output = render_doc(document.clone(), style.clone());
+        assert!(output.contains("\nx\n"), "{output:?}");
+        for (is_light, blue, magenta, gray, background) in
+            [(true, 34, 35, "90", 255), (false, 94, 95, "2;37", 236)]
+        {
+            style.set_light_background(is_light);
+            let output = render_doc(document.clone(), style.clone());
+            let line = "─".repeat(10);
+            for expected in [
+                format!("\x1b[{blue}m\x1b]8;id=1;https://a.b\x1b\\link\x1b]8;;\x1b\\\x1b[39m"),
+                format!("\x1b[{magenta}mcode\x1b[39m"),
+                format!("\x1b[48;5;{background}m\x1b[{gray}m{line}\x1b[22;39m\x1b[49m\n"),
+                format!("\n\x1b[48;5;{background}mx         \x1b[49m\n"),
+            ] {
+                assert!(output.contains(&expected), "{expected:?} in {output:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_color_of_a_link_continues_after_code() {
+        let mut link = link_text__("https://a.b", "one ");
+        link.children.extend([code__("two"), span(" three four")]);
+        let mut style = FormattingStyle::ansi();
+        style.enable_osc8_hyperlinks = false;
+        style.link_footnotes = false;
+        style.wrap_width = 14;
+        let output = render_doc(doc(vec![p_(vec![link, span(" five")])]), style);
+        assert_eq!(
+            output,
+            "\x1b[94mone \x1b[95mtwo\x1b[39m\x1b[94m three\x1b[39m\n\
+             \x1b[94mfour\x1b[39m five\n\x1b[0m"
+        );
+    }
+
+    #[test]
+    fn quotes_have_a_gray_bar() {
+        let quote = quote_(vec![
+            p__("one two three"),
+            quote_(vec![ul_(vec![li_(vec![p__("four five six")])])]),
+            code_block__("x"),
+        ]);
+        let mut style = FormattingStyle::ansi();
+        style.set_light_background(true);
+        style.wrap_width = 12;
+        let output = render_doc(doc(vec![quote]), style);
+        let bar = "\x1b[90m▌ \x1b[22;39m";
+        for line in output.lines().take(9) {
+            assert!(line.starts_with(bar), "{line:?}");
+        }
+        let output = ANSI_ESCAPE_REGEX.replace_all(&output, "");
+        assert_eq!(
+            output,
+            "▌ one two\n▌ three\n▌ \n▌ ▌  • four\n▌ ▌    five\n▌ ▌    six\n▌ \n\
+             ▌ ──────────\n▌ x         \n▌ ──────────\n"
+        );
+    }
+
+    #[test]
+    fn code_blocks_show_their_language() {
+        let first_line = |language: &str, mut style: FormattingStyle| {
+            style.wrap_width = 12;
+            let code = code_block__("x").with_language(Some(language));
+            let output = render_doc(doc(vec![code]), style);
+            let output = ANSI_ESCAPE_REGEX.replace_all(&output, "");
+            output.lines().next().unwrap().to_string()
+        };
+        let ansi = FormattingStyle::ansi;
+        assert_eq!(first_line("rust", ansi()), "── rust ────");
+        assert_eq!(first_line("a-long-language", ansi()), "── a-long-l─");
+        assert_eq!(first_line("a\u{1b}[1m\nb", ansi()), "── a␛[1m b ─");
+        assert_eq!(first_line("rust", FormattingStyle::ascii()), "-".repeat(12));
+    }
+
+    #[test]
+    fn code_with_a_background_is_a_rectangle() {
+        let mut style = FormattingStyle::ansi();
+        style.set_light_background(true);
+        style.wrap_width = 11;
+        let output = render_doc(doc(vec![code_block__("a\tb\n\n日本語日本語")]), style);
+        let output = ANSI_ESCAPE_REGEX.replace_all(&output, "");
+        let lines: Vec<&str> = output.lines().collect();
+        assert_eq!(lines[1], "a       b  ");
+        assert_eq!(lines[3], "日本語日本 ");
+        for line in &lines[..6] {
+            assert_eq!(UnicodeWidthStr::width(*line), 11, "{line:?}");
+        }
     }
 
     #[test]
@@ -3074,9 +3312,9 @@ mod tests {
         let result = String::from_utf8(output).unwrap();
 
         assert!(result.contains("\x1b]8;id=1;https://example.com/docs\x1b\\Docs"));
-        assert!(result.contains("\x1b]8;;\x1b\\[1]"));
+        assert!(result.contains("\x1b]8;;\x1b\\\x1b[39m[1]"));
         assert!(result.contains(
-            "[1] \x1b]8;id=3;https://example.com/docs\x1b\\https://example.com/docs\x1b]8;;\x1b\\"
+            "[1] \x1b[94m\x1b]8;id=3;https://example.com/docs\x1b\\https://example.com/docs\x1b]8;;\x1b\\"
         ));
     }
 
@@ -3395,15 +3633,16 @@ mod tests {
         formatter.write_document(&doc).unwrap();
         let result = String::from_utf8(output).unwrap();
 
+        assert!(result.ends_with("\n\x1b[0m"));
+        let result = ANSI_ESCAPE_REGEX.replace_all(&result, "");
         let lines: Vec<&str> = result.lines().collect();
         let para1_index = lines
             .iter()
-            .position(|line| *line == "|  • Para 1")
+            .position(|line| *line == "▌  • Para 1")
             .expect("Para 1 line missing");
 
-        assert_eq!(lines.get(para1_index + 1), Some(&"|    "));
-        assert_eq!(lines.get(para1_index + 2), Some(&"|    | Para 2"));
-        assert_eq!(lines.last(), Some(&"\u{1b}[0m"));
+        assert_eq!(lines.get(para1_index + 1), Some(&"▌    "));
+        assert_eq!(lines.get(para1_index + 2), Some(&"▌    ▌ Para 2"));
     }
 
     #[test]
@@ -3731,9 +3970,10 @@ mod tests {
         let header_plain = ansi_regex.replace_all(lines[3], "").to_string();
         assert_eq!(header_plain.trim(), "Heading 2");
 
-        assert!(lines[4].chars().all(|c| c == '='));
+        let underline = ansi_regex.replace_all(lines[4], "");
+        assert!(underline.chars().all(|c| c == '═'));
         assert_eq!(
-            lines[4].chars().count(),
+            underline.chars().count(),
             header_plain.trim().chars().count()
         );
 
@@ -3788,9 +4028,10 @@ mod tests {
         let header_plain = ansi_regex.replace_all(lines[2], "").to_string();
         assert_eq!(header_plain.trim(), "Heading 3");
 
-        assert!(lines[3].chars().all(|c| c == '-'));
+        let underline = ansi_regex.replace_all(lines[3], "");
+        assert!(underline.chars().all(|c| c == '─'));
         assert_eq!(
-            lines[3].chars().count(),
+            underline.chars().count(),
             header_plain.trim().chars().count()
         );
 

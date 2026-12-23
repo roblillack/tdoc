@@ -168,7 +168,7 @@ impl AnsiStyle {
             style.fg = Some(Color::Blue);
             style.bg = Some(Color::Grey);
         } else {
-            style.fg = Some(Color::Blue);
+            style.fg = style.fg.or(Some(Color::Blue));
             style.bg = None;
         }
         style
