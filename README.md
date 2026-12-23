@@ -291,6 +291,14 @@ Text spans can have optional styles:
 - **Links** (`<a href="...">`)
 - **References to [footnotes](#footnotes)** (Markdown `[^1]`)
 
+### Terminal Colors
+
+`FormattingStyle::ansi()` has colors for links, inline code, alerts, quotes, and the
+lines of headings and code blocks. The line above a code block shows its language. `tdoc` asks the terminal for its background, and uses dark colors
+on a light one and light colors on a dark one. Code blocks also get a background that is
+close to it. To do the same with the library, call `FormattingStyle::set_light_background`.
+All colors can be changed with the other fields of `FormattingStyle`.
+
 ### Hyperlink Rendering
 
 - ANSI output wraps link text in OSC 8 escape codes to create clickable hyperlinks in supporting terminals.

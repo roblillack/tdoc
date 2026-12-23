@@ -12,11 +12,12 @@ use std::fs::File;
 use std::io::Cursor;
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 #[cfg(feature = "remote")]
 use std::time::Duration;
 use tdoc::formatter::{Formatter, FormattingStyle};
 use tdoc::{asciidoc, ftml, gemini, html, markdown, pager, Document};
+use terminal_colorsaurus::{background_color, QueryOptions};
 use url::Url;
 
 /// How often `--watch` polls the input file for modifications.
@@ -469,7 +470,7 @@ fn view_document(
 
     if !use_pager {
         let mut formatter = if use_ansi {
-            let mut style = FormattingStyle::ansi();
+            let mut style = terminal_style();
             configure_style_for_terminal(&mut style);
             Formatter::new(io::stdout(), style)
         } else {
@@ -520,6 +521,22 @@ fn view_document(
     pager::page_output_with_options_and_regenerator(&initial, Some(regenerator), options)
 }
 
+/// The ANSI style with colors that suit the background of the terminal.
+fn terminal_style() -> FormattingStyle {
+    // The terminal can only be asked before the pager starts to read its input.
+    static IS_LIGHT: OnceLock<Option<bool>> = OnceLock::new();
+    let is_light = IS_LIGHT.get_or_init(|| {
+        let color = background_color(QueryOptions::default()).ok()?;
+        Some(color.perceived_lightness() > 0.5)
+    });
+
+    let mut style = FormattingStyle::ansi();
+    if let Some(is_light) = *is_light {
+        style.set_light_background(is_light);
+    }
+    style
+}
+
 fn configure_style_for_terminal(style: &mut FormattingStyle) {
     if let Ok((width, _height)) = terminal::size() {
         configure_style_for_width(style, width as usize);
@@ -545,7 +562,7 @@ fn render_document_for_terminal(
     disable_link_footnotes: bool,
 ) -> Result<String, String> {
     let mut buf = Vec::new();
-    let mut style = FormattingStyle::ansi();
+    let mut style = terminal_style();
     configure_style_for_terminal(&mut style);
     if disable_link_footnotes {
         style.link_footnotes = false;
@@ -565,7 +582,7 @@ fn render_document_for_width(
     disable_link_footnotes: bool,
 ) -> Result<String, String> {
     let mut buf = Vec::new();
-    let mut style = FormattingStyle::ansi();
+    let mut style = terminal_style();
     configure_style_for_width(&mut style, width);
     if disable_link_footnotes {
         style.link_footnotes = false;
