@@ -72,6 +72,14 @@ fn printable(text: &str) -> Cow<'_, str> {
     )
 }
 
+/// The number of spaces at the start of a line, and the rest of it. Non-breaking ones count
+/// as well: they are how HTML indents a line.
+fn split_indentation(text: &str) -> (usize, &str) {
+    let rest = text.trim_start_matches([' ', '\u{a0}']);
+    let indentation = &text[..text.len() - rest.len()];
+    (indentation.chars().count(), rest)
+}
+
 /// The columns that a character of a code block takes up. Tabs count as one.
 fn code_char_width(ch: char) -> usize {
     UnicodeWidthChar::width(ch).unwrap_or(1)
@@ -1987,8 +1995,7 @@ impl<W: Write> Formatter<W> {
             return;
         }
 
-        let trimmed_text = text.trim_start_matches(' ');
-        let leading_spaces = text.len() - trimmed_text.len();
+        let (leading_spaces, trimmed_text) = split_indentation(text);
 
         let mut current_width = 0usize;
         let mut line_width = initial_prefix_width;
@@ -2097,8 +2104,7 @@ impl<W: Write> Formatter<W> {
             return Ok(());
         }
 
-        let trimmed_text = text.trim_start_matches(' ');
-        let leading_spaces = text.len() - trimmed_text.len();
+        let (leading_spaces, trimmed_text) = split_indentation(text);
         let mut current_line = String::new();
         let mut line_width = initial_width;
 
@@ -2389,6 +2395,26 @@ mod tests {
     use crate::{TableCell, TableRow};
     use std::io::Cursor;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn non_breaking_spaces_indent_a_line() {
+        let render = |html: &str, width: usize| {
+            let document = crate::html::parse(Cursor::new(html)).unwrap();
+            let mut output = Vec::new();
+            let mut formatter = Formatter::new_ascii(&mut output);
+            formatter.style.wrap_width = width;
+            formatter.write_document(&document).unwrap();
+            String::from_utf8(output).unwrap()
+        };
+        assert_eq!(
+            render("<p>&nbsp; a<br>\n&nbsp;&nbsp;&nbsp; b<br>c</p>", 80),
+            "  a\n    b\nc\n"
+        );
+        // Text still fits if there are more of them than there is room for.
+        let spaces = "&nbsp;".repeat(30);
+        assert_eq!(render(&format!("<p>{spaces}a b</p>"), 20), "\na b\n");
+        assert_eq!(render("<p>a&nbsp;b&nbsp;c</p>", 3), "a\u{a0}b\nc\n");
+    }
 
     // ----- Non-printable characters in document text -----------------------
 
