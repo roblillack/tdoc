@@ -162,7 +162,8 @@ one, it becomes the first paragraph. FTML and Gemtext show the kind as a title a
 does AsciiDoc for kinds that it doesn't have.
 
 In the terminal, alerts have the title, too, and a bar on the left whose color depends on
-the kind. Use `FormattingStyle::alert_prefixes` to change it. Without colors
+the kind. Kinds other than the five above have a gray one.
+Use `FormattingStyle::alert_prefixes` and `other_alert_prefix` to change them. Without colors
 (`--no-ansi`, or when writing a text file), there is a `|` on each side:
 
 ```text

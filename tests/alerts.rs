@@ -639,7 +639,7 @@ a
 fn terminal_alerts_have_a_colored_bar() {
     let output = format(NESTED, FormattingStyle::ansi(), 24);
     let bar = |color: i32| format!("\x1b[{color}m▌\x1b[39m ");
-    let (note, tip, caution) = (bar(34), bar(32), bar(31));
+    let (note, tip, caution) = (bar(94), bar(92), bar(91));
     for line in [
         format!("{tip}\x1b[1mTip\x1b[22m"),
         tip.clone(),
@@ -652,4 +652,28 @@ fn terminal_alerts_have_a_colored_bar() {
         assert!(output.lines().any(|l| l == line), "{line:?} in {output:?}");
     }
     assert!(!output.contains('|'), "{output}");
+}
+
+#[test]
+fn terminal_alerts_fit_the_background() {
+    let kinds = ["NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION", "DANGER"];
+    let source: String = kinds.map(|kind| format!("> [!{kind}]\n> a\n\n")).concat();
+    for (is_light, colors) in [
+        (true, ["34", "32", "35", "33", "31", "90"]),
+        (false, ["94", "92", "95", "93", "91", "2;37"]),
+    ] {
+        let mut style = FormattingStyle::ansi();
+        style.set_light_background(is_light);
+        let output = format(&source, style, 40);
+        let bars: Vec<_> = output.lines().filter(|line| line.ends_with('a')).collect();
+        let expected = colors.map(|color| {
+            let end = if color.len() == 2 && color != "90" {
+                "39"
+            } else {
+                "22;39"
+            };
+            format!("\x1b[{color}m▌\x1b[{end}m a")
+        });
+        assert_eq!(bars, expected);
+    }
 }

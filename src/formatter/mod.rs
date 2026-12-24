@@ -209,6 +209,8 @@ pub struct FormattingStyle {
     /// What to put on the left of alerts, in the order of [`AlertKind::ALL`]. Without it,
     /// alerts have a `|` on each side.
     pub alert_prefixes: Option<[String; 5]>,
+    /// The same for all other kinds of alerts. It is only used if there are `alert_prefixes`.
+    pub other_alert_prefix: String,
     /// The characters that headings of level 2 and 3 are underlined with.
     pub heading_underlines: [char; 2],
     /// The character that the lines above and below code blocks consist of.
@@ -236,6 +238,7 @@ impl Default for FormattingStyle {
             link_footnotes: true,
             table_borders: TableBorders::ascii(),
             alert_prefixes: None,
+            other_alert_prefix: String::new(),
             heading_underlines: ['=', '-'],
             code_block_line: '-',
             show_code_language: false,
@@ -280,8 +283,8 @@ impl FormattingStyle {
             link_index_format: LinkIndexFormat::default(),
             link_footnotes: true,
             table_borders: TableBorders::unicode(),
-            // Blue, green, magenta, yellow, and red.
-            alert_prefixes: Some([34, 32, 35, 33, 31].map(|c| format!("\x1b[{c}m▌\x1b[39m "))),
+            alert_prefixes: None,
+            other_alert_prefix: String::new(),
             heading_underlines: ['═', '─'],
             code_block_line: '─',
             show_code_language: true,
@@ -312,6 +315,14 @@ impl FormattingStyle {
             self.text_styles.insert(style, tags);
         }
         self.line_style = StyleTags::new(format!("\x1b[{gray}m"), "\x1b[22;39m");
+        // Blue, green, magenta, yellow, and red.
+        let alert_colors = if is_light {
+            [34, 32, 35, 33, 31]
+        } else {
+            [94, 92, 95, 93, 91]
+        };
+        self.alert_prefixes = Some(alert_colors.map(|color| format!("\x1b[{color}m▌\x1b[39m ")));
+        self.other_alert_prefix = format!("\x1b[{gray}m▌\x1b[22;39m ");
     }
 }
 
@@ -751,7 +762,9 @@ impl<W: Write> Formatter<W> {
             let index = AlertKind::ALL
                 .iter()
                 .position(|kind| Some(kind) == paragraph.alert());
-            prefixes[index.unwrap_or(0)].clone()
+            index
+                .map_or(&self.style.other_alert_prefix, |index| &prefixes[index])
+                .clone()
         });
         let borders_width = self.visible_width(alert_prefix.as_deref().unwrap_or("|  |"));
         let width = width.saturating_sub(borders_width).max(1);
