@@ -175,6 +175,13 @@ impl Writer {
         paragraph: &Paragraph,
         level: usize,
     ) -> io::Result<()> {
+        if let [span] = paragraph.content() {
+            if let Some(source) = self.raw_source(span).filter(|_| paragraph.is_locked()) {
+                self.write_indent(writer, level)?;
+                return writeln!(writer, "{source}");
+            }
+        }
+
         let paragraph_type = paragraph.paragraph_type();
         let tag = match paragraph_type.heading_level() {
             // There are no deeper headings in FTML.

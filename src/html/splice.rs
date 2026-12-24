@@ -5,6 +5,7 @@
 //! replaced where it is, and new ones are put directly behind the previous one.
 
 use super::gockl::Tokenizer;
+use super::split::{find_parts, write_part};
 use super::{
     inside_unknown_elements, is_block_level, is_empty_list, list_entry_has_meaningful_content,
     lowercase_name, paragraph_has_meaningful_content,
@@ -16,7 +17,7 @@ use crate::source::{
     is_alike, line_break, plan, similarity, text_similarity, Inner, Op, SourceBlock,
     SourceDocument, SourceItem,
 };
-use crate::{AlertKind, ChecklistItem, Document, Paragraph, Span};
+use crate::{AlertKind, ChecklistItem, Document, InlineStyle, Paragraph, RawSource, Span};
 use std::io;
 use std::ops::Range;
 
@@ -190,7 +191,7 @@ fn indentation(source: &str, position: usize) -> &str {
     &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
 }
 
-fn splice_blocks(
+pub(super) fn splice_blocks(
     source: &str,
     range: Range<usize>,
     blocks: &[SourceBlock],
@@ -206,7 +207,27 @@ fn splice_blocks(
     let units: Vec<_> = blocks.iter().map(|b| b.paragraphs.clone()).collect();
     let ranges: Vec<_> = blocks.iter().map(|b| b.range.clone()).collect();
     let ops = plan(&units, old, &new, &similarity);
+    let parts = find_parts(blocks, old, &new);
     assemble(source, range, &ranges, ops, &mut |part, indent| {
+        if let Part::New(new_idx) | Part::Edit(_, new_idx) = part {
+            let is_part = |quote: &super::split::Part| match part {
+                // Unless there is another part of it, the quote was merely edited.
+                Part::Edit(idx, _) if idx == quote.block => {
+                    let parts = parts.iter().flatten();
+                    parts.filter(|other| other.block == quote.block).count() > 1
+                }
+                _ => true,
+            };
+            if let Some(quote) = parts[new_idx].as_ref().filter(|quote| is_part(quote)) {
+                let block = &blocks[quote.block];
+                let old = &old[block.paragraphs.start];
+                return Ok(Output {
+                    text: write_part(source, block, quote, old, &new[new_idx])?,
+                    is_bare: false,
+                    is_open: false,
+                });
+            }
+        }
         let (idx, text) = match part {
             Part::New(new_idx) => {
                 return Ok(Output {
@@ -220,7 +241,7 @@ fn splice_blocks(
                 let (block, new) = (&blocks[idx], &new[new_idx]);
                 let old = &old[block.paragraphs.clone()];
                 match old {
-                    [old] if is_alike(old, new) => {
+                    [old] if is_alike(old, new) && !old.is_locked() && !new.is_locked() => {
                         (idx, splice_block(source, block, old, new, indent)?)
                     }
                     _ => {
@@ -253,6 +274,13 @@ fn splice_block(
     new: &Paragraph,
     indent: &str,
 ) -> io::Result<String> {
+    if old.is_leaf()
+        && old.paragraph_type() == new.paragraph_type()
+        && old.language() == new.language()
+        && runs(old.content()) == runs(new.content())
+    {
+        return Ok(source[block.range.clone()].to_string());
+    }
     let content = block.content.clone();
     let has_no_blocks = !matches!(&block.inner, Inner::Blocks(blocks) if !blocks.is_empty());
     let has_label = old.alert().is_some() || old.footnote_label().is_some();
@@ -346,6 +374,61 @@ fn splice_block(
         "{start}{text}{}",
         &source[content.end..block.range.end]
     ))
+}
+
+/// A piece of text, along with everything that is applied to it.
+#[derive(PartialEq)]
+struct Run<'a> {
+    text: String,
+    styles: Vec<InlineStyle>,
+    link_target: Option<&'a str>,
+    raw: Option<&'a RawSource>,
+}
+
+/// The text without the structure of its spans. Editors may nest them in another way, even
+/// if nothing was edited.
+fn runs(spans: &[Span]) -> Vec<Run<'_>> {
+    fn collect<'a>(
+        spans: &'a [Span],
+        styles: &[InlineStyle],
+        link_target: Option<&'a str>,
+        runs: &mut Vec<Run<'a>>,
+    ) {
+        for span in spans {
+            let mut styles = styles.to_vec();
+            if span.style != InlineStyle::None && !styles.contains(&span.style) {
+                styles.push(span.style);
+                styles.sort_by_key(|style| *style as u8);
+            }
+            let link_target = span.link_target.as_deref().or(link_target);
+            let raw = span.raw.as_deref();
+            // A link without any text shows its target.
+            let is_empty = span.text.is_empty() && raw.is_none();
+            if !is_empty || (span.children.is_empty() && span.link_target.is_some()) {
+                match runs.last_mut() {
+                    Some(last)
+                        if raw.is_none()
+                            && last.raw.is_none()
+                            && last.styles == styles
+                            && last.link_target == link_target =>
+                    {
+                        last.text.push_str(&span.text);
+                    }
+                    _ => runs.push(Run {
+                        text: span.text.clone(),
+                        styles: styles.clone(),
+                        link_target,
+                        raw,
+                    }),
+                }
+            }
+            collect(&span.children, &styles, link_target, runs);
+        }
+    }
+
+    let mut runs = Vec::new();
+    collect(spans, &[], None, &mut runs);
+    runs
 }
 
 /// Writes the text of a paragraph in place of another one.

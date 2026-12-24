@@ -1063,7 +1063,7 @@ fn skip_blank_start(gap: &str) -> &str {
 
 /// The pairs of equal elements that remain when `old` is turned into `new` with
 /// as few insertions and deletions as possible (Myers' algorithm).
-fn diff<T: PartialEq>(old: &[T], new: &[T]) -> Vec<(usize, usize)> {
+pub(crate) fn diff<T: PartialEq>(old: &[T], new: &[T]) -> Vec<(usize, usize)> {
     /// Nothing sensible can be matched between documents that differ in more
     /// places than this, and the memory needed grows with its square.
     const MAX_EDITS: usize = 4000;
