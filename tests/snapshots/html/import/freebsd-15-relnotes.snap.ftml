@@ -312,17 +312,25 @@
   instructions in /usr/src/UPDATING.
 </p>
 
-<p>
-  Upgrading FreeBSD should only be attempted after backing up <i>all</i> data and configuration files.
-</p>
+<blockquote>
+  <p><b>Important</b></p>
+
+  <p>
+    Upgrading FreeBSD should only be attempted after backing up <i>all</i> data and configuration files.
+  </p>
+</blockquote>
 
 <h2>Upgrading from Existing Pre-Release Base System Package Installs</h2>
 
-<p>
-  For users of PRERELEASE, ALPHA, and BETA builds of FreeBSD 15.0, due to
-  late-breaking changes in FreeBSD.org infrastructure, it is not possible to
-  upgrade directly using the <a href="https://man.freebsd.org/cgi/man.cgi?query=pkg-upgrade&amp;sektion=8&amp;format=html">pkg-upgrade(8)</a> utility.
-</p>
+<blockquote>
+  <p><b>Important</b></p>
+
+  <p>
+    For users of PRERELEASE, ALPHA, and BETA builds of FreeBSD 15.0, due to
+    late-breaking changes in FreeBSD.org infrastructure, it is not possible to
+    upgrade directly using the <a href="https://man.freebsd.org/cgi/man.cgi?query=pkg-upgrade&amp;sektion=8&amp;format=html">pkg-upgrade(8)</a> utility.
+  </p>
+</blockquote>
 
 <p>
   Users should either manually copy the required files from a source tree
@@ -357,9 +365,13 @@ ab261a3b84ffc11654ac0bafbb7d6b3f1b6afc30bfabab3bcff64259678eac26 /etc/pkg/FreeBS
 c368ec8d05654bdaad34742c1d75b9b150bfc3892838cef32f6e5b036b0c0605 /usr/share/keys/pkgbase-15/trusted/backup-signing-15
 </pre>
 
-<p>
-  Upgrading FreeBSD should only be attempted after backing up <i>all</i> data and configuration files.
-</p>
+<blockquote>
+  <p><b>Important</b></p>
+
+  <p>
+    Upgrading FreeBSD should only be attempted after backing up <i>all</i> data and configuration files.
+  </p>
+</blockquote>
 
 <h2>Included Security Fixes and Errata Patches</h2>
 

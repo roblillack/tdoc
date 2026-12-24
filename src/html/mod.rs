@@ -277,7 +277,7 @@ impl<'a> Parser<'a> {
 
                 if tag == "div" {
                     let after = &self.source[self.token_range.end..];
-                    let alert = match alerts::kind_of(&start, after) {
+                    let alert = match alerts::find(&start, after) {
                         Some(kind) => {
                             let alert = self.down(ParagraphType::Alert)?;
                             alert.borrow_mut().alert = Some(kind);
@@ -286,6 +286,15 @@ impl<'a> Parser<'a> {
                         None => None,
                     };
                     self.open_divs.push(alert);
+                    return Ok(());
+                }
+
+                let is_hidden_kind = |parent: ParagraphNode| {
+                    tag == "span" && alerts::is_hidden_kind(&start, &parent.borrow())
+                };
+                if self.parent().is_some_and(is_hidden_kind) {
+                    self.open_elements.pop();
+                    self.skip_stack.push(tag);
                     return Ok(());
                 }
 
@@ -835,7 +844,10 @@ impl<'a> Parser<'a> {
         let table_end = self.token_range.clone();
         let rows = self.rows_from_tokens(body.clone())?;
 
-        if is_genuine_table(start, &rows) {
+        let is_layout = self.parent().is_some_and(|parent| {
+            alerts::is_layout_table(self.source, &parent.borrow(), table_start.start)
+        });
+        if !is_layout && is_genuine_table(start, &rows) {
             let node = self.down(ParagraphType::Table)?;
             node.borrow_mut().table_rows = rows;
             self.up(ParagraphType::Table)?;
@@ -1452,9 +1464,9 @@ struct ParagraphBuilder {
     paragraph_type: ParagraphType,
     /// The language of a code block.
     language: Option<String>,
-    /// The kind of the alert, if it is one. Its type is that of a quote if it is a
+    /// The kind and format of the alert, if it is one. Its type is that of a quote if it is a
     /// `<blockquote>`.
-    alert: Option<AlertKind>,
+    alert: Option<(AlertKind, &'static alerts::Format)>,
     /// The label of a footnote.
     footnote_label: String,
     children: Vec<ParagraphNode>,
@@ -1666,7 +1678,8 @@ impl ParagraphBuilder {
                     .with_language(borrowed.language.as_deref())
                     .with_content(borrowed.content.clone()),
                 ParagraphType::Quote | ParagraphType::Alert => {
-                    Paragraph::quote_or_alert(borrowed.alert.clone(), children)
+                    let kind = borrowed.alert.as_ref().map(|(kind, _)| kind.clone());
+                    Paragraph::quote_or_alert(kind, children)
                 }
                 ParagraphType::Footnote => {
                     Paragraph::new_footnote(borrowed.footnote_label.clone()).with_children(children)

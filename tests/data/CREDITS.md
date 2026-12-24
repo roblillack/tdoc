@@ -60,3 +60,22 @@ restructured to make a useful fixture, say so in the notes.
   White, Ryan Waldron, and the individual contributors to Asciidoctor. The AsciiDoc
   documentation is by Sarah White, Dan Allen, and other contributors.
 - `asciidoc/lists-torture.adoc` is not a third-party document. It was written for tdoc.
+
+## Alerts
+
+The files in `html/alerts/` have the same short text in the markup of different programs,
+with shortened icons. The text is our own. The markup follows these sources, as of
+2026-12-25:
+
+| Fixture | Source of the markup |
+| --- | --- |
+| `asciidoctor.html` | [`convert_admonition` in `html5.rb`](https://github.com/asciidoctor/asciidoctor/blob/main/lib/asciidoctor/converter/html5.rb) |
+| `docusaurus.html` | [Docusaurus documentation](https://docusaurus.io/docs/markdown-features/admonitions) |
+| `github.html` | Output of the [Markdown API of GitHub](https://docs.github.com/en/rest/markdown) |
+| `mdbook.html` | [`tree.rs`](https://github.com/rust-lang/mdBook/blob/master/crates/mdbook-html/src/html/tree.rs) and the expected output of its tests |
+| `mkdocs.html` | [Material for MkDocs documentation](https://squidfunk.github.io/mkdocs-material/reference/admonitions/) |
+| `obsidian.html` | Pages exported from Obsidian, and the source of Obsidian Publish |
+| `pulldown-cmark.html` | [`html.rs`](https://github.com/pulldown-cmark/pulldown-cmark/blob/master/pulldown-cmark/src/html.rs) |
+| `quarto.html` | [`callouts.lua`](https://github.com/quarto-dev/quarto-cli/blob/main/src/resources/filters/modules/callouts.lua) and the [Quarto documentation](https://quarto.org/docs/authoring/callouts.html) |
+| `tdoc-0.13.html` | Output of tdoc 0.13 |
+| `vitepress.html` | [VitePress documentation](https://vitepress.dev/guide/markdown) |

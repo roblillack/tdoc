@@ -156,7 +156,8 @@ An alert contains other paragraphs, like a block quote, and has a kind: `Note`,
 `Tip`, `Important`, `Warning`, `Caution`, or any other name. It is parsed from `> [!NOTE]` in Markdown and from
 admonitions in AsciiDoc, and written back the same way. In HTML, alerts are
 `<div>` elements with the class names that GitHub uses, such as `markdown-alert-note`.
-Those of VitePress, Docusaurus, and MkDocs can be read, too. If their title is a custom
+Those of Asciidoctor, Docusaurus, mdBook, MkDocs, Obsidian, pulldown-cmark, Quarto, Sphinx,
+and VitePress can be read, too. If their title is a custom
 one, it becomes the first paragraph. FTML and Gemtext show the kind as a title above the text, as
 does AsciiDoc for kinds that it doesn't have.
 

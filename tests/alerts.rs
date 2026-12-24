@@ -4,7 +4,7 @@
 use std::io::Cursor;
 use tdoc::formatter::{Formatter, FormattingStyle};
 use tdoc::{asciidoc, ftml, gemini, html, markdown};
-use tdoc::{AlertKind, Document, Paragraph, ParagraphType, Span};
+use tdoc::{AlertKind, Document, InlineStyle, Paragraph, ParagraphType, Span};
 
 fn parse(source: &str) -> Document {
     markdown::parse(Cursor::new(source)).expect("parse Markdown")
@@ -314,74 +314,91 @@ fn parse_html(source: &str) -> Document {
     html::parse(Cursor::new(source)).unwrap_or_else(|error| panic!("{error}: {source}"))
 }
 
-const GITHUB: &str = r#"<div class="markdown-alert markdown-alert-warning" dir="auto">
-<p class="markdown-alert-title" dir="auto"><svg class="octicon" viewBox="0 0 16 16"><path d="M0 8"></path></svg>Warning</p>
-<p dir="auto">a</p>
-</div>"#;
 const VITEPRESS: &str =
     r#"<div class="warning custom-block"><p class="custom-block-title">WARNING</p><p>a</p></div>"#;
-const DOCUSAURUS: &str = r#"<div class="theme-admonition theme-admonition-warning admonition_xJq3 alert alert--warning"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 16 16"><path d="M8"></path></svg></span>warning</div><div class="admonitionContent_BuS1"><p>a</p></div></div>"#;
 const MKDOCS: &str = r#"<div class="admonition warning inline end">
 <p class="admonition-title">Warning</p>
 <p>a</p>
 </div>"#;
 
+/// Examples of what other programs write, and whether they have custom titles.
+const EXAMPLES: [(&str, bool); 10] = [
+    (include_str!("data/html/alerts/github.html"), false),
+    (include_str!("data/html/alerts/tdoc-0.13.html"), false),
+    (include_str!("data/html/alerts/pulldown-cmark.html"), false),
+    (include_str!("data/html/alerts/mdbook.html"), false),
+    (include_str!("data/html/alerts/docusaurus.html"), true),
+    (include_str!("data/html/alerts/obsidian.html"), true),
+    (include_str!("data/html/alerts/quarto.html"), true),
+    (include_str!("data/html/alerts/vitepress.html"), true),
+    (include_str!("data/html/alerts/asciidoctor.html"), true),
+    (include_str!("data/html/alerts/mkdocs.html"), true),
+];
+
 #[test]
 fn html_alerts_of_other_programs() {
-    let old = "<blockquote class=\"markdown-alert markdown-alert-warning\">\
-        <p class=\"markdown-alert-title\">Warning</p><p>a</p></blockquote>";
-    for source in [GITHUB, VITEPRESS, DOCUSAURUS, MKDOCS, old] {
-        let expected = vec![
-            text("x"),
-            alert(AlertKind::Warning, vec![text("a")]),
-            text("y"),
+    for (source, has_custom_title) in EXAMPLES {
+        let italic =
+            Span::new_styled(InlineStyle::Italic).with_children(vec![Span::new_text("text")]);
+        let note = Paragraph::new_text().with_content(vec![Span::new_text("Some "), italic]);
+        let list =
+            Paragraph::new_unordered_list().with_entries(vec![vec![text("b")], vec![text("c")]]);
+        let mut expected = vec![
+            alert(AlertKind::Note, vec![note]),
+            alert(AlertKind::Warning, vec![text("a"), list]),
         ];
+        if has_custom_title {
+            expected.push(alert(AlertKind::Tip, vec![text("My title"), text("d")]));
+        }
         let page = format!("<div><p>x</p>\n<div>{source}</div>\n<p>y</p></div>");
+        expected.insert(0, text("x"));
+        expected.push(text("y"));
         assert_eq!(parse_html(&page).paragraphs, expected, "{source}");
 
         // Only what is edited changes.
         let parsed = html::parse_with_source(Cursor::new(page.as_str())).unwrap();
-        let splice = |edit: &dyn Fn(&mut Vec<Paragraph>)| {
-            let mut document = parsed.document().clone();
-            edit(document.paragraphs[1].children_mut());
-            let mut output = Vec::new();
-            html::write_spliced(&mut output, &parsed, &document).unwrap();
-            let output = String::from_utf8(output).unwrap();
-            assert_eq!(parse_html(&output), document, "{output}");
-            output
-        };
-        assert_eq!(splice(&|_| {}), page);
-        assert_eq!(
-            splice(&|children| children[0] = text("new")),
-            page.replace(">a</p>", ">new</p>")
-        );
-        splice(&|children| children.push(text("last")));
-        splice(&|children| children.insert(0, text("first")));
-        splice(&|children| children.clear());
+        let alerts = 1..parsed.document().paragraphs.len() - 1;
+        for idx in alerts {
+            let splice = |edit: &dyn Fn(&mut Vec<Paragraph>)| {
+                let mut document = parsed.document().clone();
+                edit(document.paragraphs[idx].children_mut());
+                let mut output = Vec::new();
+                html::write_spliced(&mut output, &parsed, &document).unwrap();
+                let output = String::from_utf8(output).unwrap();
+                assert_eq!(parse_html(&output), document, "{output}");
+                output
+            };
+            assert_eq!(splice(&|_| {}), page);
+            let output = splice(&|children| children[0] = text("new"));
+            let same = output
+                .split('<')
+                .filter(|part| page.contains(&format!("<{part}")));
+            // Only the text itself, and the tags inside of it, are different.
+            assert!(output.split('<').count() - same.count() <= 1, "{output}");
+            splice(&|children| children.push(text("last")));
+            splice(&|children| children.insert(0, text("first")));
+            splice(&|children| children.clear());
+            splice(&|children| {
+                children.remove(0);
+            });
+        }
     }
 }
 
+/// The table of Asciidoctor is not a part of the text, but those inside of it are.
 #[test]
-fn html_alerts_keep_custom_titles() {
-    for (source, title) in [
-        (VITEPRESS, "WARNING"),
-        (DOCUSAURUS, "</span>warning"),
-        (MKDOCS, ">Warning"),
-    ] {
-        let new = title.to_lowercase().replace("warning", "Watch out!");
-        let source = source.replace(title, &new);
-        assert_eq!(
-            parse_html(&source).paragraphs,
-            vec![alert(
-                AlertKind::Warning,
-                vec![text("Watch out!"), text("a")]
-            )],
-            "{source}"
-        );
-    }
-    let empty = VITEPRESS.replace("WARNING", "");
-    let expected = vec![alert(AlertKind::Warning, vec![text("a")])];
-    assert_eq!(parse_html(&empty).paragraphs, expected);
+fn html_alerts_in_tables() {
+    let table = "<table><tr><th>a</th><th>b</th></tr><tr><td>c</td><td>d</td></tr></table>";
+    let source = format!(
+        "<div class=\"admonitionblock note\"><table><tr><td class=\"icon\">\
+        <i class=\"fa icon-note\" title=\"Note\"></i></td><td class=\"content\">{table}</td></tr>\
+        </table></div><p>b</p>"
+    );
+    let document = parse_html(&source);
+    assert_eq!(document.paragraphs.len(), 2);
+    let alert = &document.paragraphs[0];
+    assert_eq!(alert.alert(), Some(&AlertKind::Note));
+    assert_eq!(alert.children(), parse_html(table).paragraphs);
 }
 
 #[test]
@@ -395,6 +412,7 @@ fn html_alert_kinds() {
         ("danger custom-block", "DANGER"),
         ("admonition example", "EXAMPLE"),
         ("theme-admonition theme-admonition-my-kind", "MY-KIND"),
+        ("callout callout-style-default callout-tip", "TIP"),
     ] {
         assert_eq!(
             kinds(&format!("<div class=\"{class}\"><p>a</p></div>")),
@@ -403,7 +421,31 @@ fn html_alert_kinds() {
     }
     // Unknown kinds need a title, because the class alone can mean anything.
     assert!(kinds("<div class=\"custom-block sidebar\"><p>a</p></div>").is_empty());
-    assert!(kinds("<div class=\"admonition\"><p>a</p></div>").is_empty());
+    for class in [
+        "admonition",
+        "callout",
+        "callout callout-large",
+        "markdown-alert-title",
+    ] {
+        assert!(kinds(&format!("<div class=\"{class}\"><p>a</p></div>")).is_empty());
+    }
+    assert_eq!(
+        kinds("<div class=\"callout\" data-callout=\"my-kind\"><p>a</p></div>"),
+        ["MY-KIND"]
+    );
+    // This is how Quartz writes the alerts of Obsidian.
+    assert_eq!(
+        kinds("<blockquote class=\"callout todo\" data-callout=\"todo\"><p>a</p></blockquote>"),
+        ["TODO"]
+    );
+    // From Sphinx.
+    let source =
+        "<div class=\"admonition seealso\"><p class=\"admonition-title\">See also</p>a</div>";
+    let kind = AlertKind::from_name("seealso").unwrap();
+    assert_eq!(
+        parse_html(source).paragraphs,
+        vec![alert(kind, vec![text("a")])]
+    );
     assert_eq!(
         kinds("<div class=\"admonition pied-piper\"><p class=\"admonition-title\">A</p>b</div>"),
         ["PIED-PIPER"]
