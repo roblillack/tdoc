@@ -173,8 +173,8 @@
   </li>
 </ul>
 
-<blockquote class="markdown-alert markdown-alert-caution">
-  <p class="markdown-alert-title">Caution</p>
+<div class="markdown-alert markdown-alert-caution" style="margin: 1em 0; padding: 0 1em; border-left: 0.25em solid #d1242f">
+  <p class="markdown-alert-title" style="margin: 0; font-weight: 600; color: #d1242f">Caution</p>
 
   <p>
     If you’re using a non-English Windows environment, you may bump into an <code>Encoding::UndefinedConversionError</code> when invoking Asciidoctor. To solve this issue, we recommend overriding
@@ -194,7 +194,7 @@ RUBYOPT="-E utf-8:utf-8"
     UTF-8 there as well. Asciidoctor is optimized to work with UTF-8 as the
     default encoding.
   </p>
-</blockquote>
+</div>
 
 <h2>Installation</h2>
 
@@ -611,14 +611,14 @@ require 'asciidoctor'
 Asciidoctor.convert_file 'README.adoc', to_file: true, safe: :safe
 </pre>
 
-<blockquote class="markdown-alert markdown-alert-warning">
-  <p class="markdown-alert-title">Warning</p>
+<div class="markdown-alert markdown-alert-warning" style="margin: 1em 0; padding: 0 1em; border-left: 0.25em solid #9a6700">
+  <p class="markdown-alert-title" style="margin: 0; font-weight: 600; color: #9a6700">Warning</p>
 
   <p>
     When using Asciidoctor via the API, the default safe mode is <code>:secure</code>. In secure mode, several core features are disabled, including the <code>include</code> directive. If you want to enable these features, you’ll need to explicitly
     set the safe mode to <code>:server</code> (recommended) or <code>:safe</code>.
   </p>
-</blockquote>
+</div>
 
 <p>
   You can also convert an AsciiDoc string to embeddable HTML (for inserting in

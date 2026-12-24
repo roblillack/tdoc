@@ -118,8 +118,8 @@
   </li>
 </ul>
 
-<blockquote class="markdown-alert markdown-alert-caution">
-  <p class="markdown-alert-title">Caution</p>
+<div class="markdown-alert markdown-alert-caution" style="margin: 1em 0; padding: 0 1em; border-left: 0.25em solid #d1242f">
+  <p class="markdown-alert-title" style="margin: 0; font-weight: 600; color: #d1242f">Caution</p>
 
   <p>
     もし非英語環境のWindowsを使っているなら, Asciidoctorを起動した時に <code>Encoding::UndefinedConversionError</code> に遭遇するかもしれません. これを解決するには, 以下のコマンドにより,
@@ -134,7 +134,7 @@ chcp 65001
     一度この変更をすると, Unicode関連の頭痛の種は消えるでしょう. もしEclipseのようなIDEを使っているなら,
     同様にエンコーディングをUTF-8にするのを忘れないでください. AsciidoctorはUTF-8の環境において最も良好に動作します.
   </p>
-</blockquote>
+</div>
 
 <h2>インストール</h2>
 
@@ -479,13 +479,13 @@ require 'asciidoctor'
 Asciidoctor.convert_file 'README.adoc', to_file: true, safe: :safe
 </pre>
 
-<blockquote class="markdown-alert markdown-alert-warning">
-  <p class="markdown-alert-title">Warning</p>
+<div class="markdown-alert markdown-alert-warning" style="margin: 1em 0; padding: 0 1em; border-left: 0.25em solid #9a6700">
+  <p class="markdown-alert-title" style="margin: 0; font-weight: 600; color: #9a6700">Warning</p>
 
   <p>
     AsciidoctorをAPI経由で使っているとき, デフォルトのセーフモードは <code>:secure</code> （セキュアモード）です. セキュアモードでは, <code>include</code> ディレクティブを含むいくつかのコア機能が無効化されています. これらの機能を有効化したい場合, 明示的にセーフモードを <code>:server</code> (推奨)か <code>:safe</code> にする必要があります.
   </p>
-</blockquote>
+</div>
 
 <p>AsciiDoc文字列を, 埋め込み用HTML(HTMLページヘの挿入用)に変換することもできます:</p>
 
