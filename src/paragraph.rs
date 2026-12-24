@@ -1,7 +1,7 @@
 //! Paragraph primitives that make up the [`Document`](crate::Document) tree.
 
 use crate::metadata::Metadata;
-use crate::{InlineStyle, Span};
+use crate::{InlineStyle, SourceFormat, Span};
 use std::borrow::Cow;
 use std::fmt;
 
@@ -520,6 +520,22 @@ impl Paragraph {
     /// Returns `true` if this paragraph cannot contain nested paragraphs.
     pub fn is_leaf(&self) -> bool {
         self.paragraph_type().is_leaf()
+    }
+
+    /// Whether this stands for an HTML element that must not be edited (see
+    /// [`html::parse_with_locked_blocks`](crate::html::parse_with_locked_blocks)): a text
+    /// with nothing but a single span, which has the element as its source. What the span
+    /// contains is merely the text of the element.
+    pub fn is_locked(&self) -> bool {
+        let Paragraph::Text { content } = self else {
+            return false;
+        };
+        matches!(
+            content.as_slice(),
+            [span] if span.style == InlineStyle::None
+                && !span.children.is_empty()
+                && span.raw_source(SourceFormat::Html).is_some()
+        )
     }
 
     /// Returns the inline content for leaf paragraphs, or an empty slice otherwise.

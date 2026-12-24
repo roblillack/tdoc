@@ -7,7 +7,9 @@
 
 mod alerts;
 pub mod gockl;
+mod locked;
 mod splice;
+mod split;
 
 use crate::footnotes;
 use crate::ftml::writer::{
@@ -67,12 +69,37 @@ pub fn parse<R: Read>(mut reader: R) -> crate::Result<Document> {
 /// Other than [`parse`], this also reads images. The document model has no
 /// equivalent for them, so they look like a link with the alternative text, but
 /// carry their source (see [`Span::raw`]).
-pub fn parse_with_source<R: Read>(mut reader: R) -> crate::Result<SourceDocument> {
+pub fn parse_with_source<R: Read>(reader: R) -> crate::Result<SourceDocument> {
+    parse_source(reader, false)
+}
+
+/// Like [`parse_with_source`], but blocks with the attribute `contenteditable="false"`
+/// can't be edited: each of them is a single paragraph, which carries the source of the
+/// whole element (see [`Paragraph::is_locked`]). It can be moved or removed.
+///
+/// # Examples
+///
+/// ```
+/// use std::io::Cursor;
+/// use tdoc::html;
+///
+/// let source = "<p>Hello</p>\n<div contenteditable=\"false\"><h1>A</h1><p>B</p></div>\n";
+/// let original = html::parse_with_locked_blocks(Cursor::new(source)).unwrap();
+/// let paragraphs = &original.document().paragraphs;
+/// assert_eq!(paragraphs.len(), 2);
+/// assert!(paragraphs[1].is_locked());
+/// ```
+pub fn parse_with_locked_blocks<R: Read>(reader: R) -> crate::Result<SourceDocument> {
+    parse_source(reader, true)
+}
+
+fn parse_source<R: Read>(mut reader: R, locks_blocks: bool) -> crate::Result<SourceDocument> {
     let mut input = String::new();
     reader.read_to_string(&mut input)?;
 
     let mut parser = Parser::new(&input);
     parser.reads_images = true;
+    parser.locks_blocks = locks_blocks;
     let (paragraphs, blocks) = parser.parse().map_err(Box::new)?;
     let document = Document {
         metadata: None,
@@ -137,6 +164,8 @@ struct Parser<'a> {
     token_range: Range<usize>,
     /// Whether images are part of the document.
     reads_images: bool,
+    /// Whether elements that are not editable are read as a whole.
+    locks_blocks: bool,
     /// Where the elements start that are open, but have no meaning of their own.
     /// Only those since the last block, i.e. right in front of the next text.
     open_elements: Vec<usize>,
@@ -158,6 +187,7 @@ impl<'a> Parser<'a> {
             source: input,
             token_range: 0..0,
             reads_images: false,
+            locks_blocks: false,
             open_elements: Vec::new(),
             open_divs: Vec::new(),
         }
@@ -217,6 +247,10 @@ impl<'a> Parser<'a> {
         match token {
             Token::StartElement(start) => {
                 let tag = lowercase_name(start.name());
+
+                if self.locks_blocks && locked::is_locked(&start) && self.read_locked(&start)? {
+                    return Ok(());
+                }
 
                 if tag == "table" {
                     return self.read_table(&start);
@@ -847,7 +881,13 @@ impl<'a> Parser<'a> {
         let is_layout = self.parent().is_some_and(|parent| {
             alerts::is_layout_table(self.source, &parent.borrow(), table_start.start)
         });
-        if !is_layout && is_genuine_table(start, &rows) {
+        // There are no blocks in the cells of a table.
+        let has_locked_block = self.locks_blocks
+            && body.iter().any(
+                |(token, _)| matches!(token, Token::StartElement(start) if locked::is_locked(start)),
+            );
+
+        if !is_layout && !has_locked_block && is_genuine_table(start, &rows) {
             let node = self.down(ParagraphType::Table)?;
             node.borrow_mut().table_rows = rows;
             self.up(ParagraphType::Table)?;
