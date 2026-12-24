@@ -43,6 +43,8 @@ pub struct Writer {
     /// `false` (FTML default), tables are flattened into individual `<p>`
     /// paragraphs because FTML has no table syntax.
     emit_tables: bool,
+    /// Whether alerts get a `style` attribute, so that they don't need a stylesheet.
+    inline_styles: bool,
     multiple_spaces_regex: Regex,
     trailing_spaces_regex: Regex,
     leading_spaces_regex: Regex,
@@ -85,6 +87,7 @@ impl Writer {
             max_width: 80,
             style_tags,
             emit_tables,
+            inline_styles: true,
             multiple_spaces_regex: Regex::new(r"  +").unwrap(),
             trailing_spaces_regex: Regex::new(r"\s +").unwrap(),
             leading_spaces_regex: Regex::new(r" +\s").unwrap(),
@@ -98,6 +101,12 @@ impl Writer {
     /// Sets the number of characters after which lines are wrapped.
     pub(crate) fn with_max_width(mut self, max_width: usize) -> Self {
         self.max_width = max_width;
+        self
+    }
+
+    /// Sets whether alerts are written with a `style` attribute.
+    pub(crate) fn with_inline_styles(mut self, inline_styles: bool) -> Self {
+        self.inline_styles = inline_styles;
         self
     }
 
@@ -170,6 +179,10 @@ impl Writer {
         let tag = match paragraph_type.heading_level() {
             // There are no deeper headings in FTML.
             Some(4..) if !self.emit_tables => ParagraphType::Header3.html_tag(),
+            // There are no alerts either.
+            _ if paragraph_type == ParagraphType::Alert && !self.emit_tables => {
+                ParagraphType::Quote.html_tag()
+            }
             _ => paragraph_type.html_tag(),
         };
 
@@ -214,10 +227,22 @@ impl Writer {
             match alert {
                 Some(alert) => {
                     let class = alert_class(alert);
-                    writeln!(writer, "<{tag} class=\"{ALERT_CLASS} {class}\">")?;
+                    let (style, title_style) = if self.inline_styles {
+                        let (color, _) = alert_colors(alert);
+                        (
+                            format!(" style=\"{ALERT_STYLE} {color}\""),
+                            format!(" style=\"{ALERT_TITLE_STYLE} {color}\""),
+                        )
+                    } else {
+                        Default::default()
+                    };
+                    writeln!(writer, "<{tag} class=\"{ALERT_CLASS} {class}\"{style}>")?;
                     self.write_indent(writer, level + 1)?;
                     let title = self.encode_pre_text(&alert.title_in(metadata));
-                    writeln!(writer, "<p class=\"{ALERT_TITLE_CLASS}\">{title}</p>")?;
+                    writeln!(
+                        writer,
+                        "<p class=\"{ALERT_TITLE_CLASS}\"{title_style}>{title}</p>"
+                    )?;
                 }
                 None => writeln!(writer, "<{}>", tag)?,
             }
@@ -1039,6 +1064,22 @@ pub fn write<W: Write>(writer: &mut W, document: &Document) -> io::Result<()> {
 /// The classes of an alert in HTML, which are those that GitHub uses.
 pub(crate) const ALERT_CLASS: &str = "markdown-alert";
 pub(crate) const ALERT_TITLE_CLASS: &str = "markdown-alert-title";
+
+/// How alerts look without a stylesheet. The color is missing at the end.
+const ALERT_STYLE: &str = "margin: 1em 0; padding: 0 1em; border-left: 0.25em solid";
+const ALERT_TITLE_STYLE: &str = "margin: 0; font-weight: 600; color:";
+
+/// The colors of an alert on a light and on a dark background.
+pub(crate) fn alert_colors(alert: &AlertKind) -> (&'static str, &'static str) {
+    match alert {
+        AlertKind::Note => ("#0969da", "#4493f8"),
+        AlertKind::Tip => ("#1a7f37", "#3fb950"),
+        AlertKind::Important => ("#8250df", "#ab7df8"),
+        AlertKind::Warning => ("#9a6700", "#d29922"),
+        AlertKind::Caution => ("#d1242f", "#f85149"),
+        AlertKind::Other(_) => ("#656d76", "#9198a1"),
+    }
+}
 
 /// The classes of a footnote, of the label at its start, and of what refers to it.
 pub(crate) const FOOTNOTE_CLASS: &str = "footnote";

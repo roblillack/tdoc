@@ -10,13 +10,13 @@ use super::{
     lowercase_name, paragraph_has_meaningful_content,
 };
 use crate::footnotes::visit_spans_mut;
-use crate::ftml::writer::language_class;
+use crate::ftml::writer::{alert_class, language_class, ALERT_CLASS};
 use crate::ftml::Writer;
 use crate::source::{
     is_alike, line_break, plan, similarity, text_similarity, Inner, Op, SourceBlock,
     SourceDocument, SourceItem,
 };
-use crate::{ChecklistItem, Document, Paragraph, Span};
+use crate::{AlertKind, ChecklistItem, Document, Paragraph, Span};
 use std::io;
 use std::ops::Range;
 
@@ -36,7 +36,7 @@ pub(super) fn splice(original: &SourceDocument, current: &[Paragraph]) -> io::Re
         .unwrap_or(source.len());
     let mut output = source[..end].to_string();
     for paragraph in current.iter().filter(|paragraph| is_kept(paragraph)) {
-        output.push_str(&render(paragraph, "", MAX_WIDTH, line_break(source))?);
+        output.push_str(&render(paragraph, "", MAX_WIDTH, source)?);
         output.push_str(line_break(source));
     }
     output.push_str(&source[end..]);
@@ -210,7 +210,7 @@ fn splice_blocks(
         let (idx, text) = match part {
             Part::New(new_idx) => {
                 return Ok(Output {
-                    text: render(&new[new_idx], indent, MAX_WIDTH, line_break(source))?,
+                    text: render(&new[new_idx], indent, MAX_WIDTH, source)?,
                     is_bare: false,
                     is_open: false,
                 })
@@ -225,7 +225,7 @@ fn splice_blocks(
                     }
                     _ => {
                         return Ok(Output {
-                            text: render(new, indent, MAX_WIDTH, line_break(source))?,
+                            text: render(new, indent, MAX_WIDTH, source)?,
                             is_bare: false,
                             is_open: false,
                         })
@@ -262,7 +262,7 @@ fn splice_block(
     {
         // The type of an alert is in its tag and in its title. The same goes for the
         // label of a footnote.
-        return render(new, indent, MAX_WIDTH, line_break(source));
+        return render(new, indent, MAX_WIDTH, source);
     }
     let text = match (&block.inner, old, new) {
         (
@@ -296,7 +296,7 @@ fn splice_block(
             let new_language = new.language().map(language_class);
             let has_changed = old_language != new_language;
             let plain = new.clone().with_language(None);
-            let rendered = render(&plain, "", MAX_WIDTH, line_break(source))?;
+            let rendered = render(&plain, "", MAX_WIDTH, source)?;
             let code = inner_text(&rendered);
             let inside = &source[content.clone()];
             let opening = inside.find('>').map_or("", |at| &inside[..=at]);
@@ -331,7 +331,7 @@ fn splice_block(
         }
         (_, _, _) if old.is_leaf() => rewrap(source, content.clone(), new, indent)?,
         _ => {
-            let rendered = render(new, indent, MAX_WIDTH, line_break(source))?;
+            let rendered = render(new, indent, MAX_WIDTH, source)?;
             inner_text(&rendered).to_string()
         }
     };
@@ -359,7 +359,7 @@ fn rewrap(source: &str, range: Range<usize>, new: &Paragraph, indent: &str) -> i
     } else {
         usize::MAX
     };
-    let rendered = render(new, indent, width, line_break(source))?;
+    let rendered = render(new, indent, width, source)?;
     Ok(format!("{start}{}{end}", inner_text(&rendered).trim()))
 }
 
@@ -394,21 +394,26 @@ fn inner_text(rendered: &str) -> &str {
     &rendered[start.min(end)..end]
 }
 
-/// Writes a paragraph. All lines but the first start with `indent`.
-fn render(
-    paragraph: &Paragraph,
-    indent: &str,
-    width: usize,
-    line_break: &str,
-) -> io::Result<String> {
+/// Writes a paragraph. All lines but the first start with `indent`. `source` is the file
+/// that it is for.
+fn render(paragraph: &Paragraph, indent: &str, width: usize, source: &str) -> io::Result<String> {
     let mut document = Document::new().with_paragraphs(vec![paragraph.clone()]);
     visit_spans_mut(&mut document.paragraphs, &mut |span| {
         if let Some(raw) = &mut span.raw {
             raw.text = raw.text.replace('\n', PROTECTED_LINE_BREAK);
         }
     });
-    let writer = Writer::new_html().with_max_width(width.saturating_sub(indent.len()));
-    let text = writer.write_to_string(&document)?;
+    let write = |inline_styles| {
+        Writer::new_html()
+            .with_max_width(width.saturating_sub(indent.len()))
+            .with_inline_styles(inline_styles)
+            .write_to_string(&document)
+    };
+    let mut text = write(true)?;
+    if text.contains(ALERT_CLASS) && has_alert_rules(source, &text) {
+        text = write(false)?;
+    }
+    let line_break = line_break(source);
     let mut output = String::new();
     let mut is_code = false;
     for (idx, line) in text.trim_end().split('\n').enumerate() {
@@ -423,6 +428,15 @@ fn render(
         is_code = (is_code || line.trim_start().starts_with("<pre>")) && !line.contains("</pre>");
     }
     Ok(output.replace(PROTECTED_LINE_BREAK, "\n"))
+}
+
+/// Whether the stylesheet of the page has rules for all alerts in `text`.
+fn has_alert_rules(source: &str, text: &str) -> bool {
+    let has_rule = |class: &str| source.contains(&format!(".{class}"));
+    has_rule(ALERT_CLASS)
+        && AlertKind::ALL.iter().map(alert_class).all(|class| {
+            !text.contains(&format!("class=\"{ALERT_CLASS} {class}\"")) || has_rule(&class)
+        })
 }
 
 /// Stands in for a line break in raw source, which must not be indented. This is from
@@ -552,12 +566,7 @@ impl Entry for ChecklistItem {
                 if !new.children.is_empty() {
                     let indent = indentation(source, item.range.start);
                     let line_break = line_break(source);
-                    let list = render(
-                        &children(new),
-                        &format!("{indent}  "),
-                        MAX_WIDTH,
-                        line_break,
-                    )?;
+                    let list = render(&children(new), &format!("{indent}  "), MAX_WIDTH, source)?;
                     output.push_str(&format!("{line_break}{indent}  {list}{line_break}{indent}"));
                     output.push_str(source[text.range.end..item.content.end].trim_start());
                 } else {
@@ -626,17 +635,12 @@ fn splice_items<T: Entry>(
 
     let render_item = |entry: &T, indent: &str| -> io::Result<String> {
         if let (true, Some(text)) = (are_bare, entry.as_text()) {
-            let text = render(text, indent, usize::MAX, line_break(source))?;
+            let text = render(text, indent, usize::MAX, source)?;
             return Ok(format!("<li>{}</li>", inner_text(&text).trim()));
         }
         // The writer indents items by one more level than the list.
         let outer = indent.strip_suffix("  ").unwrap_or_default();
-        let list = render(
-            &entry.clone().into_list(),
-            outer,
-            MAX_WIDTH,
-            line_break(source),
-        )?;
+        let list = render(&entry.clone().into_list(), outer, MAX_WIDTH, source)?;
         Ok(inner_text(&list).trim().to_string())
     };
     assemble(source, range, &ranges, ops, &mut |part, indent| {

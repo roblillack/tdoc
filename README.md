@@ -155,12 +155,15 @@ thematic-break construct, so on Gemini export a rule degrades to a plain-text
 An alert contains other paragraphs, like a block quote, and has a kind: `Note`,
 `Tip`, `Important`, `Warning`, `Caution`, or any other name. It is parsed from `> [!NOTE]` in Markdown and from
 admonitions in AsciiDoc, and written back the same way. In HTML, alerts are
-`<blockquote>` elements with the class names that GitHub uses, such as
-`markdown-alert-note`. FTML and Gemtext show the kind as a title above the text, as
+`<div>` elements with the class names that GitHub uses, such as `markdown-alert-note`.
+Those of Asciidoctor, Docusaurus, mdBook, MkDocs, Obsidian, pulldown-cmark, Quarto, Sphinx,
+and VitePress can be read, too. If their title is a custom
+one, it becomes the first paragraph. FTML and Gemtext show the kind as a title above the text, as
 does AsciiDoc for kinds that it doesn't have.
 
 In the terminal, alerts have the title, too, and a bar on the left whose color depends on
-the kind. Use `FormattingStyle::alert_prefixes` to change it. Without colors
+the kind. Kinds other than the five above have a gray one.
+Use `FormattingStyle::alert_prefixes` and `other_alert_prefix` to change them. Without colors
 (`--no-ansi`, or when writing a text file), there is a `|` on each side:
 
 ```text

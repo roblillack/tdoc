@@ -4,7 +4,7 @@
 use std::io::Cursor;
 use tdoc::formatter::{Formatter, FormattingStyle};
 use tdoc::{asciidoc, ftml, gemini, html, markdown};
-use tdoc::{AlertKind, Document, Paragraph, ParagraphType, Span};
+use tdoc::{AlertKind, Document, InlineStyle, Paragraph, ParagraphType, Span};
 
 fn parse(source: &str) -> Document {
     markdown::parse(Cursor::new(source)).expect("parse Markdown")
@@ -283,8 +283,8 @@ fn html_alerts() {
     let mut output = Vec::new();
     html::write(&mut output, &document).expect("write HTML");
     let source = String::from_utf8(output).unwrap();
-    assert!(source.contains("<blockquote class=\"markdown-alert markdown-alert-note\">"));
-    assert!(source.contains("<p class=\"markdown-alert-title\">Note</p>"));
+    assert!(source.contains("<div class=\"markdown-alert markdown-alert-note\" style=\""));
+    assert!(source.contains("<p class=\"markdown-alert-title\" style=\""));
     assert_eq!(parse(&source), document);
 
     let parsed = html::parse_with_source(Cursor::new(source.as_str())).expect("parse HTML");
@@ -308,6 +308,225 @@ fn html_alerts() {
     set_alert(&mut edited.paragraphs[1], None);
     set_alert(&mut edited.paragraphs[2], Some(AlertKind::Warning));
     splice(&edited);
+}
+
+fn parse_html(source: &str) -> Document {
+    html::parse(Cursor::new(source)).unwrap_or_else(|error| panic!("{error}: {source}"))
+}
+
+const VITEPRESS: &str =
+    r#"<div class="warning custom-block"><p class="custom-block-title">WARNING</p><p>a</p></div>"#;
+const MKDOCS: &str = r#"<div class="admonition warning inline end">
+<p class="admonition-title">Warning</p>
+<p>a</p>
+</div>"#;
+
+/// Examples of what other programs write, and whether they have custom titles.
+const EXAMPLES: [(&str, bool); 10] = [
+    (include_str!("data/html/alerts/github.html"), false),
+    (include_str!("data/html/alerts/tdoc-0.13.html"), false),
+    (include_str!("data/html/alerts/pulldown-cmark.html"), false),
+    (include_str!("data/html/alerts/mdbook.html"), false),
+    (include_str!("data/html/alerts/docusaurus.html"), true),
+    (include_str!("data/html/alerts/obsidian.html"), true),
+    (include_str!("data/html/alerts/quarto.html"), true),
+    (include_str!("data/html/alerts/vitepress.html"), true),
+    (include_str!("data/html/alerts/asciidoctor.html"), true),
+    (include_str!("data/html/alerts/mkdocs.html"), true),
+];
+
+#[test]
+fn html_alerts_of_other_programs() {
+    for (source, has_custom_title) in EXAMPLES {
+        let italic =
+            Span::new_styled(InlineStyle::Italic).with_children(vec![Span::new_text("text")]);
+        let note = Paragraph::new_text().with_content(vec![Span::new_text("Some "), italic]);
+        let list =
+            Paragraph::new_unordered_list().with_entries(vec![vec![text("b")], vec![text("c")]]);
+        let mut expected = vec![
+            alert(AlertKind::Note, vec![note]),
+            alert(AlertKind::Warning, vec![text("a"), list]),
+        ];
+        if has_custom_title {
+            expected.push(alert(AlertKind::Tip, vec![text("My title"), text("d")]));
+        }
+        let page = format!("<div><p>x</p>\n<div>{source}</div>\n<p>y</p></div>");
+        expected.insert(0, text("x"));
+        expected.push(text("y"));
+        assert_eq!(parse_html(&page).paragraphs, expected, "{source}");
+
+        // Only what is edited changes.
+        let parsed = html::parse_with_source(Cursor::new(page.as_str())).unwrap();
+        let alerts = 1..parsed.document().paragraphs.len() - 1;
+        for idx in alerts {
+            let splice = |edit: &dyn Fn(&mut Vec<Paragraph>)| {
+                let mut document = parsed.document().clone();
+                edit(document.paragraphs[idx].children_mut());
+                let mut output = Vec::new();
+                html::write_spliced(&mut output, &parsed, &document).unwrap();
+                let output = String::from_utf8(output).unwrap();
+                assert_eq!(parse_html(&output), document, "{output}");
+                output
+            };
+            assert_eq!(splice(&|_| {}), page);
+            let output = splice(&|children| children[0] = text("new"));
+            let same = output
+                .split('<')
+                .filter(|part| page.contains(&format!("<{part}")));
+            // Only the text itself, and the tags inside of it, are different.
+            assert!(output.split('<').count() - same.count() <= 1, "{output}");
+            splice(&|children| children.push(text("last")));
+            splice(&|children| children.insert(0, text("first")));
+            splice(&|children| children.clear());
+            splice(&|children| {
+                children.remove(0);
+            });
+        }
+    }
+}
+
+/// The table of Asciidoctor is not a part of the text, but those inside of it are.
+#[test]
+fn html_alerts_in_tables() {
+    let table = "<table><tr><th>a</th><th>b</th></tr><tr><td>c</td><td>d</td></tr></table>";
+    let source = format!(
+        "<div class=\"admonitionblock note\"><table><tr><td class=\"icon\">\
+        <i class=\"fa icon-note\" title=\"Note\"></i></td><td class=\"content\">{table}</td></tr>\
+        </table></div><p>b</p>"
+    );
+    let document = parse_html(&source);
+    assert_eq!(document.paragraphs.len(), 2);
+    let alert = &document.paragraphs[0];
+    assert_eq!(alert.alert(), Some(&AlertKind::Note));
+    assert_eq!(alert.children(), parse_html(table).paragraphs);
+}
+
+#[test]
+fn html_alert_kinds() {
+    let kinds = |source: &str| -> Vec<String> {
+        let document = parse_html(source);
+        let alerts = document.paragraphs.iter().filter_map(Paragraph::alert);
+        alerts.map(|kind| kind.name().to_string()).collect()
+    };
+    for (class, kind) in [
+        ("danger custom-block", "DANGER"),
+        ("admonition example", "EXAMPLE"),
+        ("theme-admonition theme-admonition-my-kind", "MY-KIND"),
+        ("callout callout-style-default callout-tip", "TIP"),
+    ] {
+        assert_eq!(
+            kinds(&format!("<div class=\"{class}\"><p>a</p></div>")),
+            [kind]
+        );
+    }
+    // Unknown kinds need a title, because the class alone can mean anything.
+    assert!(kinds("<div class=\"custom-block sidebar\"><p>a</p></div>").is_empty());
+    for class in [
+        "admonition",
+        "callout",
+        "callout callout-large",
+        "markdown-alert-title",
+    ] {
+        assert!(kinds(&format!("<div class=\"{class}\"><p>a</p></div>")).is_empty());
+    }
+    assert_eq!(
+        kinds("<div class=\"callout\" data-callout=\"my-kind\"><p>a</p></div>"),
+        ["MY-KIND"]
+    );
+    // This is how Quartz writes the alerts of Obsidian.
+    assert_eq!(
+        kinds("<blockquote class=\"callout todo\" data-callout=\"todo\"><p>a</p></blockquote>"),
+        ["TODO"]
+    );
+    // From Sphinx.
+    let source =
+        "<div class=\"admonition seealso\"><p class=\"admonition-title\">See also</p>a</div>";
+    let kind = AlertKind::from_name("seealso").unwrap();
+    assert_eq!(
+        parse_html(source).paragraphs,
+        vec![alert(kind, vec![text("a")])]
+    );
+    assert_eq!(
+        kinds("<div class=\"admonition pied-piper\"><p class=\"admonition-title\">A</p>b</div>"),
+        ["PIED-PIPER"]
+    );
+}
+
+#[test]
+fn html_alerts_nested_and_in_lists() {
+    let source = format!(
+        "<div class=\"admonition tip\"><div><p>b</p></div>{VITEPRESS}<ul><li>{MKDOCS}</li></ul>c</div>d"
+    );
+    let warning = || alert(AlertKind::Warning, vec![text("a")]);
+    let list = Paragraph::new_unordered_list().with_entries(vec![vec![warning()]]);
+    assert_eq!(
+        parse_html(&source).paragraphs,
+        vec![
+            alert(AlertKind::Tip, vec![text("b"), warning(), list, text("c")]),
+            text("d")
+        ]
+    );
+}
+
+/// Pages like these could be read when alerts were nothing special.
+#[test]
+fn html_alerts_with_missing_tags() {
+    let note = "<div class=\"admonition note\">";
+    for source in [
+        format!("{note}<ul><li>a</div><p>b</p>"),
+        format!("{note}<blockquote><p>a</div><p>b</p>"),
+        format!("<ul><li>{note}a</li><li>b</li></ul>"),
+        format!("<blockquote>{note}a</blockquote><p>b</p>"),
+        format!("<dl><dt>x</dt><dd>{note}a</dd></dl><p>b</p>"),
+        format!("{note}<li>a</li><li>b</li></div>"),
+        format!("{note}a</blockquote></ul></li></dl></aside>b</div>"),
+        format!("{note}a</div></div></div>b"),
+        format!("{note}a"),
+        format!("{note}<p class=\"admonition-title\">Note<p>b</div>"),
+        note.to_string(),
+    ] {
+        parse_html(&source);
+        let parsed = html::parse_with_source(Cursor::new(source.as_str())).unwrap();
+        let mut output = Vec::new();
+        html::write_spliced(&mut output, &parsed, parsed.document()).unwrap();
+        assert_eq!(String::from_utf8(output).unwrap(), source);
+    }
+    let source = format!("<blockquote>{note}a</blockquote><p>b</p>");
+    let quote = Paragraph::new_quote().with_children(vec![alert(AlertKind::Note, vec![text("a")])]);
+    assert_eq!(parse_html(&source).paragraphs, vec![quote, text("b")]);
+}
+
+#[test]
+fn html_pages_have_rules_for_their_alerts_only() {
+    let page = |paragraphs| {
+        let mut output = Vec::new();
+        let document = Document::new().with_paragraphs(paragraphs);
+        html::write_document(&mut output, &document).unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    let without = page(vec![text("a")]);
+    assert!(!without.contains("markdown-alert") && !without.contains("footnote"));
+
+    let quote = Paragraph::new_quote().with_children(vec![alert(AlertKind::Tip, vec![text("a")])]);
+    let source = page(vec![quote]);
+    assert_eq!(
+        source.matches(".markdown-alert-tip {").count(),
+        2,
+        "{source}"
+    );
+    assert!(!source.contains("markdown-alert-note") && !source.contains("style=\""));
+
+    // New alerts can only rely on the rules that are there.
+    let parsed = html::parse_with_source(Cursor::new(source.as_str())).unwrap();
+    let add = |kind| {
+        let mut document = parsed.document().clone();
+        document.paragraphs.push(alert(kind, vec![text("b")]));
+        let mut output = Vec::new();
+        html::write_spliced(&mut output, &parsed, &document).unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    assert!(!add(AlertKind::Tip).contains("style=\""));
+    assert!(add(AlertKind::Note).contains("markdown-alert-note\" style=\""));
 }
 
 /// These have no alerts, but people have to know what they are looking at.
@@ -420,7 +639,7 @@ a
 fn terminal_alerts_have_a_colored_bar() {
     let output = format(NESTED, FormattingStyle::ansi(), 24);
     let bar = |color: i32| format!("\x1b[{color}m▌\x1b[39m ");
-    let (note, tip, caution) = (bar(34), bar(32), bar(31));
+    let (note, tip, caution) = (bar(94), bar(92), bar(91));
     for line in [
         format!("{tip}\x1b[1mTip\x1b[22m"),
         tip.clone(),
@@ -433,4 +652,28 @@ fn terminal_alerts_have_a_colored_bar() {
         assert!(output.lines().any(|l| l == line), "{line:?} in {output:?}");
     }
     assert!(!output.contains('|'), "{output}");
+}
+
+#[test]
+fn terminal_alerts_fit_the_background() {
+    let kinds = ["NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION", "DANGER"];
+    let source: String = kinds.map(|kind| format!("> [!{kind}]\n> a\n\n")).concat();
+    for (is_light, colors) in [
+        (true, ["34", "32", "35", "33", "31", "90"]),
+        (false, ["94", "92", "95", "93", "91", "2;37"]),
+    ] {
+        let mut style = FormattingStyle::ansi();
+        style.set_light_background(is_light);
+        let output = format(&source, style, 40);
+        let bars: Vec<_> = output.lines().filter(|line| line.ends_with('a')).collect();
+        let expected = colors.map(|color| {
+            let end = if color.len() == 2 && color != "90" {
+                "39"
+            } else {
+                "22;39"
+            };
+            format!("\x1b[{color}m▌\x1b[{end}m a")
+        });
+        assert_eq!(bars, expected);
+    }
 }

@@ -5,12 +5,13 @@
 //! The two writers share the inline rendering logic; only table handling
 //! differs.
 
+mod alerts;
 pub mod gockl;
 mod splice;
 
 use crate::footnotes;
 use crate::ftml::writer::{
-    footnote_label, ALERT_CLASS, ALERT_TITLE_CLASS, FOOTNOTE_CLASS, FOOTNOTE_ID,
+    alert_class, alert_colors, footnote_label, ALERT_CLASS, FOOTNOTE_CLASS, FOOTNOTE_ID,
     FOOTNOTE_LABEL_CLASS, FOOTNOTE_REFERENCE_CLASS,
 };
 use crate::ftml::Writer;
@@ -139,6 +140,8 @@ struct Parser<'a> {
     /// Where the elements start that are open, but have no meaning of their own.
     /// Only those since the last block, i.e. right in front of the next text.
     open_elements: Vec<usize>,
+    /// The `<div>` elements that are open, along with the alert if it is one.
+    open_divs: Vec<Option<ParagraphNode>>,
 }
 
 impl<'a> Parser<'a> {
@@ -156,6 +159,7 @@ impl<'a> Parser<'a> {
             token_range: 0..0,
             reads_images: false,
             open_elements: Vec::new(),
+            open_divs: Vec::new(),
         }
     }
 
@@ -239,7 +243,10 @@ impl<'a> Parser<'a> {
                 // `<dd>`s simply append more paragraphs to the one definition.
 
                 if tag == "li" {
-                    let parent = match self.parent() {
+                    let parent = self
+                        .parent()
+                        .filter(|parent| parent.borrow().paragraph_type != ParagraphType::Alert);
+                    let parent = match parent {
                         Some(parent) => parent,
                         None => {
                             // There is no tag for the list.
@@ -268,6 +275,29 @@ impl<'a> Parser<'a> {
                     return Ok(());
                 }
 
+                if tag == "div" {
+                    let after = &self.source[self.token_range.end..];
+                    let alert = match alerts::find(&start, after) {
+                        Some(kind) => {
+                            let alert = self.down(ParagraphType::Alert)?;
+                            alert.borrow_mut().alert = Some(kind);
+                            Some(alert)
+                        }
+                        None => None,
+                    };
+                    self.open_divs.push(alert);
+                    return Ok(());
+                }
+
+                let is_hidden_kind = |parent: ParagraphNode| {
+                    tag == "span" && alerts::is_hidden_kind(&start, &parent.borrow())
+                };
+                if self.parent().is_some_and(is_hidden_kind) {
+                    self.open_elements.pop();
+                    self.skip_stack.push(tag);
+                    return Ok(());
+                }
+
                 if tag == "aside" {
                     if let Some(label) = read_footnote_label(&start) {
                         let footnote = self.down(ParagraphType::Footnote)?;
@@ -287,6 +317,17 @@ impl<'a> Parser<'a> {
             }
             Token::EndElement(end) => {
                 let tag = lowercase_name(end.name());
+
+                if tag == "div" {
+                    if let Some(Some(alert)) = self.open_divs.pop() {
+                        self.close_alert(&alert, self.token_range.clone());
+                    }
+                    return Ok(());
+                }
+
+                if !self.close_open_alerts(&tag) {
+                    return Ok(());
+                }
 
                 if tag == "li" {
                     if self.list_item_level > 0 {
@@ -803,7 +844,10 @@ impl<'a> Parser<'a> {
         let table_end = self.token_range.clone();
         let rows = self.rows_from_tokens(body.clone())?;
 
-        if is_genuine_table(start, &rows) {
+        let is_layout = self.parent().is_some_and(|parent| {
+            alerts::is_layout_table(self.source, &parent.borrow(), table_start.start)
+        });
+        if !is_layout && is_genuine_table(start, &rows) {
             let node = self.down(ParagraphType::Table)?;
             node.borrow_mut().table_rows = rows;
             self.up(ParagraphType::Table)?;
@@ -1145,13 +1189,62 @@ impl<'a> Parser<'a> {
             current.content_range.end = self.token_range.start;
             current.range.end = self.token_range.end;
             if current_type == ParagraphType::Quote {
-                read_alert(self.source, &mut current);
+                alerts::read_quote(self.source, &mut current);
             } else if current_type == ParagraphType::Footnote {
                 remove_label(self.source, &mut current, FOOTNOTE_LABEL_CLASS);
             }
         }
         self.breadcrumbs.pop();
         Ok(())
+    }
+
+    /// Closes an alert with the tag at `end`, and everything in it that is still open.
+    fn close_alert(&mut self, alert: &ParagraphNode, end: Range<usize>) {
+        let position = self
+            .breadcrumbs
+            .iter()
+            .rposition(|node| Rc::ptr_eq(node, alert));
+        // It may have been closed by the end of something around it.
+        let Some(position) = position else {
+            return;
+        };
+        self.breadcrumbs.truncate(position);
+        let mut alert = alert.borrow_mut();
+        alert.content_range.end = end.start;
+        alert.range.end = end.end;
+        alerts::remove_title(self.source, &mut alert);
+    }
+
+    /// Closes alerts that lack their end tag, if the one with the given name belongs to
+    /// something around them. Returns `false` if there is nothing that it could close.
+    fn close_open_alerts(&mut self, tag: &str) -> bool {
+        let is_closed_by_tag = |node: &ParagraphNode| {
+            let paragraph_type = node.borrow().paragraph_type;
+            match tag {
+                "li" => matches!(
+                    paragraph_type,
+                    ParagraphType::UnorderedList
+                        | ParagraphType::OrderedList
+                        | ParagraphType::Checklist
+                ),
+                "dl" => paragraph_type == ParagraphType::DefinitionList,
+                "aside" => paragraph_type == ParagraphType::Footnote,
+                _ => paragraph_type_for(tag)
+                    .is_some_and(|closing| paragraph_type.matches_closing_tag(closing)),
+            }
+        };
+        let is_alert = |node: &ParagraphNode| node.borrow().paragraph_type == ParagraphType::Alert;
+        if !self.parent().is_some_and(|parent| is_alert(&parent)) {
+            return true;
+        }
+        if !self.breadcrumbs.iter().any(is_closed_by_tag) {
+            return false;
+        }
+        while let Some(alert) = self.parent().filter(is_alert) {
+            let end = self.token_range.start;
+            self.close_alert(&alert, end..end);
+        }
+        true
     }
 
     fn is_in_list_item(&self) -> bool {
@@ -1371,8 +1464,9 @@ struct ParagraphBuilder {
     paragraph_type: ParagraphType,
     /// The language of a code block.
     language: Option<String>,
-    /// The kind of the alert, if it is one. Its type is that of a quote.
-    alert: Option<AlertKind>,
+    /// The kind and format of the alert, if it is one. Its type is that of a quote if it is a
+    /// `<blockquote>`.
+    alert: Option<(AlertKind, &'static alerts::Format)>,
     /// The label of a footnote.
     footnote_label: String,
     children: Vec<ParagraphNode>,
@@ -1584,7 +1678,8 @@ impl ParagraphBuilder {
                     .with_language(borrowed.language.as_deref())
                     .with_content(borrowed.content.clone()),
                 ParagraphType::Quote | ParagraphType::Alert => {
-                    Paragraph::quote_or_alert(borrowed.alert.clone(), children)
+                    let kind = borrowed.alert.as_ref().map(|(kind, _)| kind.clone());
+                    Paragraph::quote_or_alert(kind, children)
                 }
                 ParagraphType::Footnote => {
                     Paragraph::new_footnote(borrowed.footnote_label.clone()).with_children(children)
@@ -2172,22 +2267,6 @@ fn paragraph_type_for(tag: &str) -> Option<ParagraphType> {
     }
 }
 
-/// Finds out whether a quote is an alert as they are written by [`write`]. Its title
-/// is not a part of the text.
-fn read_alert(source: &str, quote: &mut ParagraphBuilder) {
-    let classes = classes(&source[quote.range.clone()]);
-    if !classes.contains(&ALERT_CLASS) {
-        return;
-    }
-    quote.alert = classes
-        .iter()
-        .filter_map(|class| class.strip_prefix(ALERT_CLASS)?.strip_prefix('-'))
-        .find_map(AlertKind::from_name);
-    if quote.alert.is_some() {
-        remove_label(source, quote, ALERT_TITLE_CLASS);
-    }
-}
-
 /// Removes the first paragraph of a container if it has the given class. It only
 /// repeats what is known already.
 fn remove_label(source: &str, container: &mut ParagraphBuilder, class: &str) {
@@ -2392,6 +2471,8 @@ fn trim_trailing_inline_whitespace(spans: &mut Vec<Span>) {
 /// `<table>/<tr>/<td>` markup, unlike [`crate::ftml::write`] which flattens
 /// tables to paragraphs because FTML has no table syntax.
 ///
+/// Alerts have `style` attributes, so they don't need a stylesheet.
+///
 /// The output is just the document body: it does not include `<!DOCTYPE>` or
 /// `<html>` wrapper elements. Use [`write_document`] when a full HTML page is
 /// required.
@@ -2479,19 +2560,7 @@ blockquote {
 blockquote > :first-child { margin-top: 0; }
 blockquote > :last-child { margin-bottom: 0; }
 
-.footnote { position: relative; margin-bottom: 8px; padding-left: 2.5em; font-size: 0.9em; }
-.footnote > :last-child { margin-bottom: 0; }
-.footnote-label { position: absolute; left: 0; margin: 0; }
 sup { line-height: 0; }
-
-.markdown-alert { color: inherit; border-left-color: var(--alert); }
-.markdown-alert-title { font-weight: 600; color: var(--alert); }
-.markdown-alert { --alert: #656d76; }
-.markdown-alert-note { --alert: #0969da; }
-.markdown-alert-tip { --alert: #1a7f37; }
-.markdown-alert-important { --alert: #8250df; }
-.markdown-alert-warning { --alert: #9a6700; }
-.markdown-alert-caution { --alert: #d1242f; }
 
 code, tt {
   font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
@@ -2545,13 +2614,6 @@ img { max-width: 100%; }
   a { color: #4493f8; }
   h1, h2 { border-bottom-color: #30363d; }
   blockquote { color: #9198a1; border-left-color: #30363d; }
-  .markdown-alert { color: inherit; border-left-color: var(--alert); }
-  .markdown-alert { --alert: #9198a1; }
-  .markdown-alert-note { --alert: #4493f8; }
-  .markdown-alert-tip { --alert: #3fb950; }
-  .markdown-alert-important { --alert: #ab7df8; }
-  .markdown-alert-warning { --alert: #d29922; }
-  .markdown-alert-caution { --alert: #f85149; }
   code, tt { background-color: rgba(110, 118, 129, 0.4); }
   pre { background-color: #161b22; }
   th, td { border-color: #30363d; }
@@ -2561,11 +2623,58 @@ img { max-width: 100%; }
 }
 "##;
 
+/// The part of the stylesheet that is only there if the document has footnotes.
+const FOOTNOTE_STYLESHEET: &str = r##"
+.footnote { position: relative; margin-bottom: 8px; padding-left: 2.5em; font-size: 0.9em; }
+.footnote > :last-child { margin-bottom: 0; }
+.footnote-label { position: absolute; left: 0; margin: 0; }
+"##;
+
+/// The part of the stylesheet that is only there if the document has alerts. The colors
+/// are missing.
+const ALERT_STYLESHEET: &str = r##"
+.markdown-alert { margin: 0 0 16px 0; padding: 0 1em; border-left: 0.25em solid var(--alert); }
+.markdown-alert > :last-child { margin-bottom: 0; }
+.markdown-alert-title { font-weight: 600; color: var(--alert); }
+"##;
+
+/// The rules for those classes that are used in `body`.
+fn class_rules(body: &str) -> String {
+    let mut rules = String::new();
+    if body.contains(&format!("class=\"{FOOTNOTE_CLASS}\"")) {
+        rules.push_str(FOOTNOTE_STYLESHEET);
+    }
+    if !body.contains(&format!("class=\"{ALERT_CLASS} ")) {
+        return rules;
+    }
+    rules.push_str(ALERT_STYLESHEET);
+    let (light, dark) = alert_colors(&AlertKind::Other(String::new()));
+    let mut light = format!(".{ALERT_CLASS} {{ --alert: {light}; }}\n");
+    let mut dark = format!("  .{ALERT_CLASS} {{ --alert: {dark}; }}\n");
+    for kind in &AlertKind::ALL {
+        let class = alert_class(kind);
+        if body.contains(&format!("class=\"{ALERT_CLASS} {class}\"")) {
+            let colors = alert_colors(kind);
+            light.push_str(&format!(".{class} {{ --alert: {}; }}\n", colors.0));
+            dark.push_str(&format!("  .{class} {{ --alert: {}; }}\n", colors.1));
+        }
+    }
+    rules.push_str(&light);
+    rules.push_str(&format!(
+        "\n@media (prefers-color-scheme: dark) {{\n{dark}}}\n"
+    ));
+    rules
+}
+
 /// Writes a [`Document`] wrapped in a complete, styled HTML page (`<!DOCTYPE>`,
-/// `<html>`, `<head>`, `<body>`). The `<head>` embeds [`STYLESHEET`], a
-/// self-contained stylesheet that gives the document the clean, professional
-/// look of Visual Studio Code's Markdown preview.
+/// `<html>`, `<head>`, `<body>`). The `<head>` embeds a self-contained stylesheet
+/// that gives the document the clean, professional look of Visual Studio Code's
+/// Markdown preview. It has rules for alerts and footnotes only if there are any.
 pub fn write_document<W: Write>(writer: &mut W, document: &Document) -> std::io::Result<()> {
+    // The stylesheet knows about dark mode, `style` attributes don't.
+    let body = Writer::new_html()
+        .with_inline_styles(false)
+        .write_to_string(document)?;
     writer.write_all(
         b"<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n\
           <meta charset=\"utf-8\" />\n\
@@ -2573,8 +2682,9 @@ pub fn write_document<W: Write>(writer: &mut W, document: &Document) -> std::io:
           <style>",
     )?;
     writer.write_all(STYLESHEET.as_bytes())?;
+    writer.write_all(class_rules(&body).as_bytes())?;
     writer.write_all(b"</style>\n</head>\n<body>\n")?;
-    write(writer, document)?;
+    writer.write_all(body.as_bytes())?;
     writer.write_all(b"\n</body>\n</html>\n")
 }
 

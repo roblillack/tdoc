@@ -32,7 +32,7 @@ pub enum ParagraphType {
     Checklist,
     /// A block quote (`<blockquote>`).
     Quote,
-    /// An alert, such as a note or a warning. It is a `<blockquote>` in HTML, too.
+    /// An alert, such as a note or a warning. It is a `<div>` in HTML.
     Alert,
     /// A tabular data block (`<table>`).
     Table,
@@ -113,7 +113,8 @@ impl ParagraphType {
             ParagraphType::OrderedList => "ol",
             ParagraphType::UnorderedList => "ul",
             ParagraphType::Checklist => "ul",
-            ParagraphType::Quote | ParagraphType::Alert => "blockquote",
+            ParagraphType::Quote => "blockquote",
+            ParagraphType::Alert => "div",
             ParagraphType::Table => "table",
             ParagraphType::HorizontalRule => "hr",
             ParagraphType::DefinitionList => "dl",
