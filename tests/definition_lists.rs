@@ -29,18 +29,11 @@ const TORTURE_FIXTURE: &str = "tests/data/markdown/definition-lists-torture.md";
 /// listed here rather than silently skipped, and
 /// [`every_spec_case_parses_and_round_trips`] asserts that each one still
 /// fails — so whoever fixes the underlying limitation is told to remove it.
-const KNOWN_ROUND_TRIP_GAPS: &[(usize, &str)] = &[
-    (
-        19,
-        "indented code blocks re-split their inline spans on reparse; the code text is \
+const KNOWN_ROUND_TRIP_GAPS: &[(usize, &str)] = &[(
+    19,
+    "indented code blocks re-split their inline spans on reparse; the code text is \
          identical, only its span segmentation differs",
-    ),
-    (
-        31,
-        "a link reference definition plus a bare `:` yields an empty definition list, and an \
-         empty list is dropped when written",
-    ),
-];
+)];
 
 struct SpecCase {
     number: usize,
