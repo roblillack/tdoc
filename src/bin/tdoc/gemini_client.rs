@@ -68,7 +68,10 @@ mod tls {
 
     pub fn connect(host: &str, port: u16) -> Result<Stream, String> {
         // Setup TLS configuration with custom verifier (Gemini uses TOFU model)
-        let config = rustls::ClientConfig::builder()
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|e| format!("TLS connection setup failed: {}", e))?
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(AcceptAllCertsVerifier))
             .with_no_client_auth();

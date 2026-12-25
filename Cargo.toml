@@ -25,7 +25,7 @@ required-features = ["cli", "markdown", "asciidoc"]
 
 [features]
 default = ["remote", "cli", "markdown", "asciidoc"]
-remote = ["dep:reqwest", "dep:rustls", "dep:rustls-native-certs", "dep:webpki-roots", "dep:native-tls"]
+remote = ["dep:reqwest", "dep:rustls", "dep:native-tls"]
 # The terminal side: the pager, and what the `tdoc` program needs besides.
 # Leave it out to use tdoc as a document library only.
 cli = ["dep:clap", "dep:crossterm", "dep:atty", "dep:terminal-colorsaurus", "dep:url"]
@@ -38,7 +38,7 @@ asciidoc = ["dep:asciidoc-parser"]
 clap = { version = "4.4", features = ["derive"], optional = true }
 regex = "1.10"
 thiserror = "1.0"
-reqwest = { version = "0.11", default-features = false, features = ["blocking"], optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "http2", "system-proxy"], optional = true }
 url = { version = "2.4", optional = true }
 crossterm = { version = "0.27", optional = true }
 terminal-colorsaurus = { version = "1.0.3", optional = true }
@@ -55,18 +55,15 @@ unicode-width = "0.1"
 # TLS backend selection.
 #
 # Windows uses native-tls, which resolves to SChannel and needs no C toolchain.
-# rustls pulls in ring, and ring's build script requires Clang when targeting
-# aarch64-pc-windows-msvc, which is not part of a stock MSVC install.
-# Every other platform keeps rustls.
+# rustls pulls in aws-lc-rs, which has to be compiled from C and assembly.
+# Every other platform uses rustls.
 [target.'cfg(windows)'.dependencies]
-reqwest = { version = "0.11", default-features = false, features = ["native-tls"], optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls"], optional = true }
 native-tls = { version = "0.2", optional = true }
 
 [target.'cfg(not(windows))'.dependencies]
-reqwest = { version = "0.11", default-features = false, features = ["rustls-tls"], optional = true }
-rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "logging", "std", "tls12"] }
-rustls-native-certs = { version = "0.8", optional = true }
-webpki-roots = { version = "0.26", optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"], optional = true }
+rustls = { version = "0.23", optional = true, default-features = false, features = ["aws_lc_rs", "logging", "std", "tls12"] }
 
 [dev-dependencies]
 assert_matches = "1.5"
