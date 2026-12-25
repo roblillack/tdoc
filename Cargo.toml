@@ -43,7 +43,7 @@ url = { version = "2.4", optional = true }
 crossterm = { version = "0.27", optional = true }
 terminal-colorsaurus = { version = "1.0.3", optional = true }
 atty = { version = "0.2", optional = true }
-asciidoc-parser = { version = "0.33", optional = true }
+asciidoc-parser = { version = "0.34", optional = true }
 pulldown-cmark = { version = "0.13", optional = true }
 html-escape = "0.2"
 indexmap = { version = "2.7", features = ["serde"] }
