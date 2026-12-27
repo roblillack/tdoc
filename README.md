@@ -302,6 +302,10 @@ on a light one and light colors on a dark one. Code blocks also get a background
 close to it. To do the same with the library, call `FormattingStyle::set_light_background`.
 All colors can be changed with the other fields of `FormattingStyle`.
 
+Programs that draw text themselves can use `formatter::lay_out` instead of parsing escape
+sequences. It breaks a document into the same lines, and tells for each piece of them which
+styles it has and which link it belongs to.
+
 ### Hyperlink Rendering
 
 - ANSI output wraps link text in OSC 8 escape codes to create clickable hyperlinks in supporting terminals.
