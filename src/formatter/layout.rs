@@ -451,15 +451,16 @@ impl<'a> Layout<'a> {
     /// Whether the mark makes any difference. One that doesn't must not be in the text,
     /// as whitespace next to it is treated differently.
     fn has_mark(&self, mark: Mark) -> bool {
-        self.has_all_marks
-            || match mark {
-                Mark::Style(style) => {
-                    let tags = self.style.text_styles.get(&style);
-                    tags.is_some_and(|tags| !tags.begin.is_empty() || !tags.end.is_empty())
-                }
-                Mark::Link(_) => self.style.enable_osc8_hyperlinks,
-                _ => true,
+        match mark {
+            Mark::Style(InlineStyle::None) => false,
+            _ if self.has_all_marks => true,
+            Mark::Style(style) => {
+                let tags = self.style.text_styles.get(&style);
+                tags.is_some_and(|tags| !tags.begin.is_empty() || !tags.end.is_empty())
             }
+            Mark::Link(_) => self.style.enable_osc8_hyperlinks,
+            _ => true,
+        }
     }
 
     fn write(&mut self, text: &[Item]) {

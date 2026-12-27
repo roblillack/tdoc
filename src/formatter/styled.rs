@@ -70,7 +70,8 @@ impl fmt::Display for StyledLine {
 /// describes how they look instead of using escape sequences.
 ///
 /// The escape sequences in `style` are not used. If it has a style for code blocks, these
-/// are filled up to the wrap width.
+/// are filled up to the wrap width. Based on [`FormattingStyle::ascii`], some lines can
+/// have more spaces at their ends, or break in another place because of these.
 ///
 /// # Examples
 ///
@@ -182,6 +183,13 @@ mod tests {
                 (" f", &[], None),
             ]
         );
+    }
+
+    #[test]
+    fn text_without_a_style_is_not_marked() {
+        let text = styled("<p>&nbsp; a <b>b</b></p>", 20);
+        assert_eq!(text.lines[0].to_string(), "  a b");
+        assert_eq!(text.lines[0].spans[0].styles, []);
     }
 
     #[test]
