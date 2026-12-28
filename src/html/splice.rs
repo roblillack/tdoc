@@ -337,7 +337,8 @@ fn splice_block(
                     true => &inside[opening.len()..inside.trim_end().len() - "</code>".len()],
                     false => inside,
                 };
-                let end = if old_code.ends_with('\n') && !code.ends_with('\n') {
+                // The last line break is not a part of the text, either.
+                let end = if old_code.ends_with('\n') || code.ends_with('\n') {
                     line_break(source)
                 } else {
                     ""
