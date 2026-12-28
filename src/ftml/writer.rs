@@ -375,31 +375,18 @@ impl Writer {
             code_text = code_text.replace("\r\n", "\n").replace('\r', "\n");
         }
 
-        let needs_newline_after_tag = code_text.is_empty() || !code_text.starts_with('\n');
-
         self.write_indent(writer, level)?;
         // There is no place for the language in FTML.
         if let Some(language) = paragraph.language().filter(|_| self.emit_tables) {
             let class = language_class(language);
-            let code = self.encode_pre_text(code_text.trim_end_matches('\n'));
+            let code = self.encode_pre_text(&code_text);
             write!(writer, "<pre><code class=\"{class}\">")?;
             return writeln!(writer, "{code}\n</code></pre>");
         }
-        write!(writer, "<pre>")?;
-        if needs_newline_after_tag {
-            writeln!(writer)?;
-        }
-
-        if !code_text.is_empty() {
-            let encoded = self.encode_pre_text(&code_text);
-            writer.write_all(encoded.as_bytes())?;
-        }
-
-        if !code_text.ends_with('\n') {
-            writeln!(writer)?;
-        }
-
-        writeln!(writer, "</pre>")
+        // The line breaks next to the tags are not a part of the text, so they are needed
+        // even if it starts or ends with an empty line.
+        let code = self.encode_pre_text(&code_text);
+        writeln!(writer, "<pre>\n{code}\n</pre>")
     }
 
     fn write_leaf_paragraph<W: Write>(

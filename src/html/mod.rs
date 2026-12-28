@@ -477,9 +477,19 @@ impl<'a> Parser<'a> {
             None => self.token_range.start,
         };
 
+        // An empty code block is kept if there is at least a line break in it.
+        let mut is_blank_code = false;
         let (mut content, extra_token, closed) = if para_type == ParagraphType::CodeBlock {
-            let (text, token, closed) =
+            let (mut text, token, closed) =
                 self.read_preformatted_content(end_tag.as_deref(), start_text)?;
+            let has_text = !text.is_empty();
+            // The line breaks after `<pre>` and at the end are not shown. One that is
+            // in another element, as in `<pre><code>`, is a part of the text, though.
+            if self.source[content_start..].starts_with(['\n', '\r']) {
+                strip_first_line_break(&mut text);
+            }
+            strip_last_line_break(&mut text);
+            is_blank_code = has_text && text.is_empty();
             let spans = if text.is_empty() {
                 Vec::new()
             } else {
@@ -548,6 +558,7 @@ impl<'a> Parser<'a> {
             borrowed.content.is_empty()
                 && borrowed.children.is_empty()
                 && borrowed.entries.is_empty()
+                && !is_blank_code
         } else {
             false
         };
@@ -2348,6 +2359,22 @@ fn classes(source: &str) -> Vec<&str> {
         _ => value.split_whitespace().next(),
     };
     value.unwrap_or_default().split_whitespace().collect()
+}
+
+fn strip_first_line_break(text: &mut String) {
+    if text.starts_with("\r\n") {
+        text.drain(..2);
+    } else if text.starts_with(['\n', '\r']) {
+        text.remove(0);
+    }
+}
+
+fn strip_last_line_break(text: &mut String) {
+    if text.ends_with("\r\n") {
+        text.truncate(text.len() - 2);
+    } else if text.ends_with(['\n', '\r']) {
+        text.pop();
+    }
 }
 
 /// The language of a `<pre>` element. It is part of the class of the element, or of
